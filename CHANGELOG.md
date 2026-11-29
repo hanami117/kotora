@@ -4,6 +4,10 @@ All notable changes to Kotora. Versions follow [semantic versioning](https://sem
 
 ## [Unreleased]
 
+### Fixed
+- **Reading detection by open files:** a torrent client seeding your comics (qBittorrent, Transmission, Deluge, …)
+  is no longer taken for a reader, so it no longer shows "Reading in qbittorrent".
+
 ## [0.5.2] - 2026-11-25
 
 ### Changed

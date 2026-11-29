@@ -52,6 +52,10 @@ const IGNORED: &[&str] = &[
     "mds", "mds_stores", "mdworker", "mdworker_shared", "mdsync", "spotlight", "quicklookd", "quicklookuiservice", "qlmanage", "backupd", "revisiond", "fileproviderd", "bird", "cloudd", "dropbox", "syncthing",
     "rsync", "cp", "tar", "unzip", "7z", "unrar", "tracker-miner-fs", "tracker-miner-fs-3", "tracker-extract", "tracker-extract-3", "localsearch-3", "baloo_file", "baloo_file_extractor", "nautilus", "dolphin",
     "thunar", "nemo", "finder", "kotora", "updatedb", "locate", "duplicati", "restic", "borg", "nextcloud", "owncloud", "megasync", "insync", "rclone", "onedrive",
+    // Torrent and download clients keep every seeded file open. comm is cut at 15 characters on Linux, so
+    // "transmission-*" and "deluge*" are matched by prefix in `ignored`.
+    "qbittorrent", "qbittorrent-nox", "transmission", "transmission-gtk", "transmission-qt", "transmission-daemon", "transmission-cli", "deluge", "deluged", "deluge-gtk", "rtorrent", "ktorrent", "aria2c",
+    "fragments", "tixati", "vuze", "biglybt", "frostwire", "tribler", "picotorrent", "motrix", "persepolis", "webtorrent",
 ];
 
 /// The reader a process name stands for.
@@ -62,7 +66,7 @@ pub fn reader_of(name: &str) -> Option<&'static str> {
 
 fn ignored(name: &str) -> bool {
     let n = name.trim().to_ascii_lowercase();
-    IGNORED.contains(&n.as_str()) || n.starts_with("mdworker") || n.starts_with("tracker-") || n.starts_with("baloo")
+    IGNORED.contains(&n.as_str()) || n.starts_with("mdworker") || n.starts_with("tracker-") || n.starts_with("baloo") || n.starts_with("transmission") || n.starts_with("deluge")
 }
 
 fn ext_of(path: &str) -> Option<String> {
@@ -363,6 +367,33 @@ mod tests {
         assert!(!inside("/m/Manga2/x.cbz", &["/m/Manga".into()]));
         assert_eq!(reader_of("YACReader"), Some("YACReader"));
         assert!(ignored("mdworker_shared") && ignored("tracker-miner-fs-3") && !ignored("okular"));
+    }
+
+    #[test]
+    fn torrent_clients_are_ignored() {
+        for n in [
+            "qbittorrent", "qBittorrent", "qbittorrent-nox", "transmission-gtk", "transmission-gt", "transmission-qt", "transmission-daemon", "transmission-da", "transmission-cli", "Transmission", "deluge", "deluged", "deluge-gtk",
+            "rtorrent", "ktorrent", "aria2c", "fragments", "tixati", "vuze", "biglybt", "frostwire", "tribler", "picotorrent", "motrix", "persepolis", "webtorrent",
+        ] {
+            assert!(ignored(n), "{n}");
+        }
+        assert!(!ignored("okular") && !ignored("YACReader") && !ignored("Simple Comic"));
+        for (k, _) in READERS {
+            assert!(!ignored(k), "{k}");
+        }
+    }
+
+    #[test]
+    fn a_seeding_torrent_client_is_not_a_reading() {
+        let mut s = ComicScanner::new(Fake {
+            procs: vec![
+                (20, "qbittorrent", true, vec!["/srv/manga/D.Gray-man/D.Gray-man Vol 25.cbz"]),
+                (21, "transmission-gt", true, vec!["/srv/manga/D.Gray-man/D.Gray-man Vol 24.cbz"]),
+            ],
+            names_read: Cell::new(0),
+            args: Vec::new(),
+        });
+        assert!(s.scan(&["/srv/manga/".into()]).is_empty());
     }
 
     /// The YACReader viewer as macOS runs it: the library, the comic's id, no file open.
