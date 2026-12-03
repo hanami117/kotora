@@ -7,7 +7,7 @@
 #   2. upload  adds those two files to the EXISTING release of the tag, which is a DRAFT. It waits for it
 #              (the tag is pushed first, then `gh release create --draft`). It never touches another asset,
 #              never overwrites one, never creates or publishes a release: packaging/publish.sh publishes
-#              the draft once all 15 files are there.
+#              the draft once all 20 files are there (appimage.yml adds the AppImage).
 #   3. aur     (environment `release`: needs your approval) fills packaging/aur-bin/PKGBUILD from the
 #              published file, checks it with makepkg, and pushes PKGBUILD + .SRCINFO to the AUR's kotora-bin.
 #

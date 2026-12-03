@@ -82,7 +82,34 @@ Updates come with your AUR helper. AUR pages: [kotora](https://aur.archlinux.org
 [kotora-bin](https://aur.archlinux.org/packages/kotora-bin).
 
 The release page has a Linux x86_64 tarball (`kotora-0.3.0-linux-x86_64.tar.gz`). It is built on Arch
-Linux, so it needs a recent glibc; on other distros, building from source is the safer way.
+Linux, so it needs a recent glibc; on other distros, use the AppImage below.
+
+### Linux (AppImage)
+
+Any x86_64 distribution with glibc 2.35 or later (Ubuntu 22.04+, Debian 12+, Fedora 36+, Arch, …) and a
+Vulkan driver. Download
+[Kotora-x86_64.AppImage](https://github.com/hanami117/kotora/releases/latest/download/Kotora-x86_64.AppImage),
+make it executable and run it:
+
+```sh
+chmod +x Kotora-x86_64.AppImage
+./Kotora-x86_64.AppImage
+```
+
+`./Kotora-x86_64.AppImage kot status` runs `kot`. To have a plain `kot` command, put a two-line script on your
+`PATH`:
+
+```sh
+printf '#!/bin/sh\nexec "%s" kot "$@"\n' "$PWD/Kotora-x86_64.AppImage" > ~/.local/bin/kot
+chmod +x ~/.local/bin/kot
+```
+
+The AppImage mounts itself with FUSE (`fusermount` or `fusermount3`, on most desktops already; no `libfuse2`
+needed); without FUSE, run it with `--appimage-extract-and-run`. When a new version is out, Kotora's update
+banner links to the new AppImage; [AppImageUpdate](https://github.com/AppImageCommunity/AppImageUpdate)
+can update the file in place too.
+Your list, sign-in and settings stay in the usual folders (`~/.config/kotora`, `~/.local/share/kotora`), so
+replacing the file keeps them.
 
 ### macOS
 
@@ -154,7 +181,7 @@ also set `KOTORA_MAL_CLIENT_ID` or `KOTORA_ANILIST_CLIENT_ID`, which win over bo
   or collects AniList's data.
 - **Update check:** once a day, a plain GET of `https://updates.kotora.moe/latest.json` with the User-Agent
   `Kotora/<version>` and four values: the Kotora version, the OS (Linux, macOS or Windows), the processor type
-  (x86_64 or arm64) and how it was installed (AUR, install.sh, Homebrew, DMG, …), plus a flag on the first
+  (x86_64 or arm64) and how it was installed (AUR, AppImage, install.sh, Homebrew, DMG, …), plus a flag on the first
   check of a week and of a month. No id, no account, no list, file or anime names. The server adds one to a
   counter for that day and that combination; those daily counts are all it keeps: no IP address, no install
   or device id, no cookies. If that server can't be reached, Kotora asks `https://kotora.moe/latest.json`

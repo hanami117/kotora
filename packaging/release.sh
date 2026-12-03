@@ -30,6 +30,8 @@
 #                                          with --linux-bin: stripped binaries, desktop entry and icons,
 #                                          top folder kotora-<version>-linux-x86_64/ (bin/, share/)
 #   SHA256SUMS                             all of them, in `shasum -c` form
+#   (The AppImage, Kotora-<release>-x86_64.AppImage, comes from the appimage workflow:
+#    packaging/appimage/build.sh in an Ubuntu 22.04 container.)
 #   notes.md                               release notes (CHANGELOG section + install notes)
 #   latest.json                            a first draft (no Windows lines); packaging/publish.sh writes
 #                                          the real one after the release is public and complete
@@ -50,7 +52,7 @@ while (($#)); do
     case "$1" in
         --no-dmg) dmg=0 ;;
         --linux-bin) linux_bin=1 ;;
-        -h|--help) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit ;;
+        -h|--help) sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'; exit ;;
         *) die "unknown option '$1' (try --help)" ;;
     esac
     shift
@@ -170,6 +172,9 @@ say "Writing release notes from CHANGELOG.md"
   It installs for your account only (no administrator rights) and puts \`kot\` on your PATH; a zip without an
   installer is here too. Kotora is not signed yet, so Windows SmartScreen says "Windows protected your PC":
   click **More info**, then **Run anyway**.
+- **Linux, any distribution** (x86_64, glibc 2.35 or later: Ubuntu 22.04+, Debian 12+, Fedora 36+): download
+  \`Kotora-$release-x86_64.AppImage\`, make it executable (\`chmod +x\`) and run it.
+  \`./Kotora-$release-x86_64.AppImage kot status\` runs the \`kot\` command line.
 - **Other Linux**: download \`$src\`, unpack it and run \`./install.sh\` (needs Rust, pkgconf and a Vulkan
   driver; see the README). On x86_64 you can instead unpack the prebuilt \`$bin\` and copy its
   \`bin/\` and \`share/\` folders to \`/usr/local\` (or \`~/.local\`).
@@ -202,6 +207,7 @@ cat >"$out/latest.json" <<JSON
   "downloads": {
     "macos_dmg": "$dl/Kotora-$release.dmg",
     "linux_tarball": "$dl/$src",
+    "appimage": "$dl/Kotora-$release-x86_64.AppImage",
     "aur": "https://aur.archlinux.org/packages/kotora"$windows_lines
   }
 }
@@ -215,14 +221,14 @@ cat <<DONE
 
 $(say "Ready in $out. Nothing was published.")
 
-1. Push the tag, then create the release AS A DRAFT (nobody sees it; the windows and linux-bin
-   workflows add their 8 files to it):
+1. Push the tag, then create the release AS A DRAFT (nobody sees it; the windows, linux-bin and
+   appimage workflows add their 13 files to it):
 
    git push origin $tag
    gh release create $tag --repo $REPO --draft --title "$title" --notes-file $out/notes.md --verify-tag \\
        $files
 
-2. When both workflows are green, publish: it checks all 15 files and their checksums, completes
+2. When the three workflows are green, publish: it checks all 20 files and their checksums, completes
    SHA256SUMS, publishes (not Latest), checks every link from outside, marks it Latest, and writes the
    final latest.json (versioned links, Windows sha256) into $out:
 

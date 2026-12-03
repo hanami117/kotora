@@ -4,6 +4,17 @@ All notable changes to Kotora. Versions follow [semantic versioning](https://sem
 
 ## [Unreleased]
 
+### Packaging
+- **Linux AppImage:** `Kotora-<version>-x86_64.AppImage` (and `Kotora-x86_64.AppImage`, the same file under a
+  stable name) runs on any x86_64 distribution with glibc 2.35 or later: Ubuntu 22.04+, Debian 12+, Fedora 36+.
+  It is built in an Ubuntu 22.04 container by the new `appimage` workflow on every release tag, carries update
+  information for AppImageUpdate (`Kotora-x86_64.AppImage.zsync`), and its update banner links to the next
+  AppImage. `Kotora-x86_64.AppImage kot <command>` runs `kot`. 0.5.3 got one after its release.
+
+### Fixed
+- **Start at login from the AppImage:** the autostart entry now runs the AppImage file, not the binary inside
+  its temporary mount, which is gone after a logout. (The 0.5.3 AppImage repairs such an entry when it starts.)
+
 ## [0.5.3] - 2026-12-03
 
 ### Added

@@ -8,7 +8,7 @@
 #                                 adds the six files to the EXISTING release of the tag, which is a DRAFT. It
 #                                 waits for it (the tag is pushed first, then `gh release create --draft`),
 #                                 never touches another asset, never overwrites, never creates or publishes one.
-#                                 packaging/publish.sh publishes the draft once all 15 files are there.
+#                                 packaging/publish.sh publishes the draft once all 20 files are there.
 #   by hand (Actions > windows > Run workflow, or `gh workflow run windows.yml`), once this file is on main:
 #     tag       empty: a dry run of the branch. An existing annotated tag on main (v0.2.1): its sources.
 #     dry_run   true (the default): build and check only. false (with a tag): upload to the tag's release.
@@ -294,7 +294,7 @@ jobs:
           sha=$(sha256sum "Kotora-$R-windows-x64-setup.exe" | cut -d' ' -f1)
           {
             echo "### On the draft release $TAG"; echo '```'; cat ./*.sha256; echo '```'
-            echo "Publish with \`packaging/publish.sh $TAG\` once linux-bin has uploaded too: it checks all 15 files,"
+            echo "Publish with \`packaging/publish.sh $TAG\` once linux-bin and appimage have uploaded too: it checks all 20 files,"
             echo 'publishes, marks Latest, and writes latest.json with versioned links only:'
             echo '```json'
             echo "    \"windows_installer\": \"https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/Kotora-$R-windows-x64-setup.exe\","

@@ -1,22 +1,23 @@
 #!/usr/bin/env bash
 # Publishes a release of Kotora that is complete, and only then. Run it from the kotora checkout (the tag
-# must be here) after the windows and linux-bin workflows have uploaded their files to the DRAFT release.
+# must be here) after the windows, linux-bin and appimage workflows have uploaded their files to the DRAFT release.
 #
 #   packaging/publish.sh v0.5.0 --dry-run   check everything, change nothing, say what would be done
 #   packaging/publish.sh v0.5.0             the same checks, then publish
 #   packaging/publish.sh v0.5.0 --wait      first wait (up to 60 min) for the CI files to be there
 #
 # The rule: no link may point to something that isn't there yet. So, in this order:
-#   1. The release is a draft (nobody sees it) and has exactly the 15 expected files, each `.sha256`
+#   1. The release is a draft (nobody sees it) and has exactly the 20 expected files, each `.sha256`
 #      is GitHub's own digest of its file, the stable names are the same bytes as the versioned ones,
-#      and SHA256SUMS lists all seven files (on a draft this script completes it from the .sha256 files).
+#      and SHA256SUMS lists all nine files (on a draft this script completes it from the .sha256 files).
 #   2. Publish it, NOT as Latest: releases/latest and the site's buttons (…/latest/download/<stable name>)
 #      still give the previous release, which is complete.
 #   3. HEAD every file's versioned URL from outside (no token): all must answer 200. Else stop here: the
 #      release is public but not Latest, and nothing links to it yet.
 #   4. Mark it Latest. Check releases/latest and every stable name now lead to this tag and answer 200.
 #   5. Write target/release-<release>/latest.json with versioned links only (releases/download/<tag>/…)
-#      and the Windows installer's sha256 from the release, and run packaging/check-links.sh on it.
+#      (the AppImage's too) and the Windows installer's sha256 from the release, and run
+#      packaging/check-links.sh on it.
 # Then (by hand, see the end of the output): copy latest.json to kotora.moe's site/latest.json, push,
 # and run check-links.sh on the live URLs.
 #
@@ -38,7 +39,7 @@ while (($#)); do
     case "$1" in
         --dry-run) dry=1 ;;
         --wait) wait=1 ;;
-        -h|--help) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit ;;
+        -h|--help) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit ;;
         v*) tag=$1 ;;
         *) die "unknown argument '$1' (try --help)" ;;
     esac
@@ -54,16 +55,19 @@ if [[ $build == 1 ]]; then want=$version; else want=$version-$build; fi
 prerelease=0; [[ $version == *-* ]] && prerelease=1
 
 dl=https://github.com/$REPO/releases/download/$tag
-# The 15 files: 7 from release.sh (Mac), 6 from the windows workflow, 2 from linux-bin.
+# The 20 files: 7 from release.sh (Mac), 6 from the windows workflow, 2 from linux-bin, 5 from appimage
+# (the two AppImages, their .sha256 and Kotora-x86_64.AppImage.zsync for AppImageUpdate).
 files=(
     "Kotora-$release.dmg" Kotora-macOS.dmg "kotora-$release.tar.gz"
     "Kotora-$release-windows-x64-setup.exe" Kotora-windows-x64-setup.exe "Kotora-$release-windows-x64.zip"
     "kotora-$release-linux-x86_64.tar.gz"
+    "Kotora-$release-x86_64.AppImage" Kotora-x86_64.AppImage
 )
-expected=(SHA256SUMS)
+expected=(SHA256SUMS Kotora-x86_64.AppImage.zsync)
 for f in "${files[@]}"; do expected+=("$f" "$f.sha256"); done
 # Same bytes under two names: the versioned file and the stable name the site's buttons use.
-stable_pairs=("Kotora-$release.dmg Kotora-macOS.dmg" "Kotora-$release-windows-x64-setup.exe Kotora-windows-x64-setup.exe")
+stable_pairs=("Kotora-$release.dmg Kotora-macOS.dmg" "Kotora-$release-windows-x64-setup.exe Kotora-windows-x64-setup.exe"
+              "Kotora-$release-x86_64.AppImage Kotora-x86_64.AppImage")
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -111,11 +115,11 @@ fi
 m=$(missing)
 [[ -z $m ]] || die "the release doesn't have every file yet. Missing:
 $m
-(check the windows and linux-bin runs: gh run list -R $REPO --limit 6)"
+(check the windows, linux-bin and appimage runs: gh run list -R $REPO --limit 9)"
 extra=$(jq -r '.assets[].name' "$tmp/rel.json" | grep -vxF -f <(printf '%s\n' "${expected[@]}") || true)
 [[ -z $extra ]] || die "the release has files that aren't expected: $extra"
 draft=$(jq -r .isDraft "$tmp/rel.json")
-echo "15 files there; draft: $draft, prerelease: $(jq -r .isPrerelease "$tmp/rel.json")"
+echo "${#expected[@]} files there; draft: $draft, prerelease: $(jq -r .isPrerelease "$tmp/rel.json")"
 
 say "Checksums: every .sha256 = GitHub's digest of its file"
 gh release download "$tag" -R "$REPO" -D "$tmp/sums" -p '*.sha256' -p SHA256SUMS
@@ -131,7 +135,7 @@ for p in "${stable_pairs[@]}"; do
     [[ $(digest "$a") == "$(digest "$b")" ]] || die "$b is not the same bytes as $a"
 done
 
-say "SHA256SUMS: all seven files"
+say "SHA256SUMS: all ${#files[@]} files"
 for f in "${files[@]}"; do cat "$tmp/sums/$f.sha256"; done >"$tmp/SHA256SUMS"
 if [[ $(sort "$tmp/sums/SHA256SUMS") == "$(sort "$tmp/SHA256SUMS")" ]]; then
     echo "  complete"
@@ -145,7 +149,7 @@ else
     view
     gh release download "$tag" -R "$REPO" -D "$tmp/check" -p SHA256SUMS
     cmp -s "$tmp/check/SHA256SUMS" "$tmp/SHA256SUMS" || die "SHA256SUMS didn't upload as written"
-    echo "  replaced (draft) with the seven lines"
+    echo "  replaced (draft) with the ${#files[@]} lines"
 fi
 
 # --- 2. Publish, not Latest ----------------------------------------------------------------------
@@ -209,9 +213,11 @@ min_supported=$(git show "$tag:packaging/MINIMUM_SUPPORTED" | tr -d '[:space:]')
 jq -n --arg version "$version" --argjson build "$build" --arg date "$(git log -1 --format=%cs "$tag")" \
       --arg min "$min_supported" --arg notes "https://github.com/$REPO/releases/tag/$tag" \
       --arg dmg "$dl/Kotora-$release.dmg" --arg src "$dl/kotora-$release.tar.gz" \
+      --arg appimage "$dl/Kotora-$release-x86_64.AppImage" \
       --arg win "$dl/Kotora-$release-windows-x64-setup.exe" --arg win_sha "$(digest "Kotora-$release-windows-x64-setup.exe")" '
     { version: $version, build: $build, date: $date, minimum_supported: $min, notes_url: $notes,
-      downloads: { macos_dmg: $dmg, linux_tarball: $src, aur: "https://aur.archlinux.org/packages/kotora",
+      downloads: { macos_dmg: $dmg, linux_tarball: $src, appimage: $appimage,
+                   aur: "https://aur.archlinux.org/packages/kotora",
                    windows_installer: $win, windows_installer_sha256: $win_sha } }' >"$out/latest.json"
 cat "$out/latest.json"
 packaging/check-links.sh "$out/latest.json"
