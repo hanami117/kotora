@@ -336,7 +336,15 @@ fn card_dense(s: &State, e: &Entry, st: Status, near: bool) -> El {
     let mut p = look::poster_in(s, near, e.id, &e.title, e.cover_url.as_deref(), z.w, z.poster_h, theme::R_MD)
         .clip_rounded(theme::R_MD)
         .child(badges(e))
-        .child(el().pin(Some(0.0), None, Some(0.0), Some(0.0)).h(4.0).fill(PAL.bg.alpha(0.7)).child(el().w(z.w * e.fraction()).h_full().fill(status_color(e))))
+        .child({
+            // The watched part, then the aired one (issue #1, Taiga's two-part bar).
+            let (a, w, _) = s.bar_of(e);
+            let c = status_color(e);
+            el().pin(Some(0.0), None, Some(0.0), Some(0.0))
+                .h(4.0)
+                .fill(PAL.bg.alpha(0.7))
+                .child(row().h_full().child(el().w(z.w * w).h_full().fill(c)).child(el().w(z.w * (a - w).max(0.0)).h_full().fill(look::aired_color(c))))
+        })
         .child(hover_layer(s, e, !always));
     if always {
         p = p.child(el().absolute(z.w - 8.0 - 44.0, z.poster_h - 8.0 - 28.0 - 2.0).w(44.0).child(plus_on_poster(e.id)));
@@ -392,7 +400,10 @@ fn card_large(s: &State, e: &Entry, near: bool) -> El {
                 .padding(12.0)
                 .gap(10.0)
                 .child(col().h(38.0).child(text(e.title.clone()).font(TextStyle::new(14.0, 600.0)).color(PAL.text).group_color(PAL.accent_hi).wrap().max_lines(2)))
-                .child(look::bar(e.fraction(), status_color(e), 5.0, PAL.border))
+                .child({
+                    let (a, w, _) = s.bar_of(e);
+                    look::bar_aired(a, w, status_color(e), 5.0, PAL.border)
+                })
                 .child(row().h(26.0).center_y().gap(8.0).child(text(ep_text(e)).font(theme::NUM_MED).color(PAL.dim)).child(score(s, e)).child(spacer()).child(plus)),
         );
     if selected { el().key(format!("sel/{}", e.id)).radius(theme::R_LG).outline(2.0, 2.0, PAL.accent).child(c) } else { c }

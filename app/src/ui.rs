@@ -1145,6 +1145,7 @@ fn list_row(s: &State, e: &Entry, wide: bool) -> El {
     let now = s.clock();
     let id = e.id;
     let status_c = PAL.status(e.status);
+    let (aired_f, watched_f, aired) = s.bar_of(e);
 
     // The tag line fades out at the title column's end instead of running into the progress.
     let mut sub = row().w_full().min_w(0.0).gap(8.0).center_y().clip_fade(0.0, 0.0, 16.0, 0.0);
@@ -1166,6 +1167,10 @@ fn list_row(s: &State, e: &Entry, wide: bool) -> El {
     if let Some(n) = e.new_episode {
         sub = sub.child(tag_tinted(&format!("Ep {n} out"), PAL.accent_hi, PAL.tint(PAL.accent, 0.14)));
     }
+    // Episodes aired so far while it airs (issue #1, as Taiga shows them); finished: all.
+    if let Some(a) = aired.filter(|_| e.air == Air::Airing) {
+        sub = sub.child(text(crate::look::aired_text(a, e.episodes)).key("aired-note").font(theme::LABEL).color(PAL.faint));
+    }
     // The title opens the details page; the rest of the row opens the editor.
     let name = text(e.title.clone()).font(theme::ROW_TITLE).color(PAL.text).group_color(PAL.accent_hi).truncate();
     let title = col().gap(2.0).child(crate::details::title_link(name, crate::details::Stub::from_entry(e))).child(sub);
@@ -1176,16 +1181,7 @@ fn list_row(s: &State, e: &Entry, wide: bool) -> El {
     let progress = row()
         .gap(10.0)
         .center_y()
-        .child(
-            row()
-                .grow(1.0)
-                .h(4.0)
-                .radius(2.0)
-                .clip_rounded(2.0)
-                .fill(PAL.border)
-                .child(el().grow(e.fraction()).h_full().radius(2.0).fill(status_c))
-                .child(el().grow(1.0 - e.fraction())),
-        )
+        .child(col().grow(1.0).child(crate::look::bar_aired(aired_f, watched_f, status_c, 4.0, PAL.border)))
         .child(
             row()
                 .w(54.0)

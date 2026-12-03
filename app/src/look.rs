@@ -79,6 +79,47 @@ pub fn bar(frac: f32, c: Color, h: f32, track: Color) -> El {
         .child(el().grow((1.0 - frac).max(0.0001)))
 }
 
+/// A list progress bar with the episodes aired, as Taiga draws it (issue #1; Taiga's
+/// `ListView::DrawProgressBar`, GPL-3.0-or-later, Eren Okka): the watched part in `c`, and the
+/// part aired but not watched in `c` faded, over the `track`. `aired` and `watched` come from
+/// `State::bar_of` (`kotora_core::airing::progress_ratios`).
+pub fn bar_aired(aired: f32, watched: f32, c: Color, h: f32, track: Color) -> El {
+    let w = watched.clamp(0.0, 1.0);
+    let a = aired.clamp(w, 1.0);
+    let inner = if a > 0.0 { w / a } else { 0.0 };
+    row()
+        .w_full()
+        .h(h)
+        .radius(h / 2.0)
+        .clip_rounded(h / 2.0)
+        .fill(track)
+        .child(
+            row()
+                .key("aired")
+                .grow(a.max(0.0001))
+                .h_full()
+                .radius(h / 2.0)
+                .fill(aired_color(c))
+                .child(el().key("watched").grow(inner.max(0.0001)).h_full().radius(h / 2.0).fill(c))
+                .child(el().grow((1.0 - inner).max(0.0001))),
+        )
+        .child(el().grow((1.0 - a).max(0.0001)))
+}
+
+/// The aired-not-watched part of a progress bar: the status colour, faded.
+pub fn aired_color(c: Color) -> Color {
+    c.alpha(0.4)
+}
+
+/// "8 of 12 aired", "~8 aired" (an estimate): a list row's note while a show airs.
+pub fn aired_text(a: kotora_core::airing::Aired, episodes: Option<u32>) -> String {
+    let n = if a.exact { a.count.to_string() } else { format!("~{}", a.count) };
+    match episodes.filter(|&t| t > 0) {
+        Some(t) => format!("{n} of {t} aired"),
+        None => format!("{n} aired"),
+    }
+}
+
 /// The dot before "PLAYING IN MPV": green while playing, grey while paused.
 pub fn live_dot(playing: bool, size: f32) -> El {
     let c = if playing { PAL.ok() } else { PAL.faint };

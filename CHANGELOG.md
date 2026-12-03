@@ -4,6 +4,18 @@ All notable changes to Kotora. Versions follow [semantic versioning](https://sem
 
 ## [Unreleased]
 
+### Added
+- **Episodes aired, as in Taiga** ([#1](https://github.com/hanami117/kotora/issues/1)): the progress bars of the
+  list, the grids, Home and the details page show the episodes aired so far as a lighter part past what you watched,
+  and an airing show's row says "8 of 12 aired" ("~8" when estimated). The count comes from AniList's exact next
+  episode when there is one, else the weekly slot, else (TV) the weeks since the start date; finished shows have
+  aired them all. A show with no episode count yet is drawn against 12, 26 or 52, as Taiga does.
+
+### Fixed
+- **Flashing posters** ([#2](https://github.com/hanami117/kotora/issues/2)): on the Airing page (and in big list
+  grids) on a Retina screen, posters no longer flash between the cover and the two-letter tile. Covers on screen
+  are no longer dropped from memory, and the grids load covers only for the rows near the screen.
+
 ## [0.5.3] - 2026-11-30
 
 ### Fixed

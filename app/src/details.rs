@@ -661,23 +661,17 @@ fn mine_column(s: &State, d: &Detail, glass: bool) -> El {
             }
             c = c.child(head);
             let plus = e.episodes.is_none_or(|n| e.progress < n);
+            let (aired_f, watched_f, aired) = s.bar_of(e);
             c = c.child(
                 row()
                     .key("det/progress")
                     .gap(10.0)
                     .pt(10.0)
                     .center_y()
-                    .child(
-                        row()
-                            .grow(1.0)
-                            .h(4.0)
-                            .radius(2.0)
-                            .clip_rounded(2.0)
-                            .fill(PAL.text.alpha(0.14))
-                            .child(el().grow(e.fraction()).h_full().radius(2.0).fill(PAL.status(e.status)))
-                            .child(el().grow(1.0 - e.fraction())),
-                    )
+                    .child(col().grow(1.0).child(crate::look::bar_aired(aired_f, watched_f, PAL.status(e.status), 4.0, PAL.text.alpha(0.14))))
                     .child(row().child(text(e.progress.to_string()).font(theme::NUM_MED).color(PAL.text)).child(text(format!(" / {total}")).font(theme::NUM).color(PAL.dim)))
+                    // Episodes aired so far while it airs (issue #1).
+                    .children(aired.filter(|_| e.air == crate::model::Air::Airing).map(|a| text(crate::look::aired_text(a, e.episodes)).key("det/aired").font(theme::LABEL).color(PAL.faint)))
                     .child(if plus { plus_button(id) } else { el() }),
             );
             let mine = d.info.as_ref().and_then(|i| i.mine.as_ref());

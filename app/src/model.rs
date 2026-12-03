@@ -198,6 +198,9 @@ pub struct Entry {
     pub timetable: Option<Timetable>,
     /// The service's exact next airing (AniList), when it has one.
     pub next_airing: Option<kotora_core::airing::NextAiring>,
+    /// The start date (`2026-10-03`), for Taiga's estimate of the episodes aired when there is
+    /// no slot time ([`kotora_core::airing::aired`]).
+    pub start_date: Option<String>,
 }
 
 /// MAL's `media_type` as the Type column writes it.
@@ -248,6 +251,7 @@ impl Entry {
             id_mal: m.id_mal,
             timetable: Timetable::of_media(m),
             next_airing: m.next_airing,
+            start_date: m.start_date.clone(),
         }
     }
 
@@ -295,13 +299,6 @@ impl Entry {
             times_rewatched: self.times_rewatched,
             volumes: None,
             volumes_total: None,
-        }
-    }
-
-    pub fn fraction(&self) -> f32 {
-        match self.episodes {
-            Some(n) if n > 0 => (self.progress as f32 / n as f32).clamp(0.0, 1.0),
-            _ => 0.0,
         }
     }
 }
@@ -659,6 +656,29 @@ impl State {
             (a, _) => a.mal_name(),
         };
         kotora_core::airing::to_watch(air, e.episodes.or_else(|| show.and_then(|s| s.episodes)), next, estimate, e.progress, self.clock())
+    }
+
+    /// Episodes of `e` aired so far ([`kotora_core::airing::aired`], Taiga's way), any status:
+    /// the same data as [`State::to_watch`], else Taiga's start-date estimate for TV.
+    pub fn aired(&self, e: &Entry) -> Option<kotora_core::airing::Aired> {
+        let show = self.airing.shows.iter().find(|s| s.id == e.id);
+        let next = e.next_airing.or_else(|| self.mirror.next.get(&e.id).copied()).or_else(|| show.and_then(|s| s.next_airing));
+        let estimate = e.timetable.or_else(|| show.and_then(Timetable::of));
+        let air = match (e.air, show) {
+            (Air::Unknown, Some(s)) => s.air_status.as_str(),
+            (a, _) => a.mal_name(),
+        };
+        let format = if e.kind == "TV" { "tv" } else { "" };
+        let start = e.start_date.as_deref().or_else(|| show.and_then(|s| s.start_date.as_deref()));
+        kotora_core::airing::aired(air, format, e.episodes.or_else(|| show.and_then(|s| s.episodes)), start, next, estimate, e.progress, self.clock())
+    }
+
+    /// The progress bar of `e` as Taiga draws it ([`kotora_core::airing::progress_ratios`]):
+    /// `(aired, watched)` fractions, and the episodes aired.
+    pub fn bar_of(&self, e: &Entry) -> (f32, f32, Option<kotora_core::airing::Aired>) {
+        let aired = self.aired(e);
+        let (a, w) = kotora_core::airing::progress_ratios(e.episodes, aired.map_or(0, |a| a.count), e.progress);
+        (a, w, aired)
     }
 
     /// Entries with this status on MAL (the sidebar's count).
@@ -1621,6 +1641,7 @@ fn fake_entries() -> Vec<Entry> {
             id_mal: None,
             timetable: None,
             next_airing: None,
+            start_date: None,
         })
         .collect();
     const UPDATED: [&str; 6] = ["3 days", "1 week", "2 weeks", "1 month", "6 months", "1 year"];
@@ -1662,6 +1683,7 @@ fn fake_entries() -> Vec<Entry> {
                 id_mal: None,
                 timetable: None,
                 next_airing: None,
+                start_date: None,
             });
             id += 1;
         }

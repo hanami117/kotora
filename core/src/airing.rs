@@ -479,9 +479,145 @@ pub fn to_watch(air_status: &str, episodes: Option<u32>, next: Option<NextAiring
     Some(ToWatch { out, behind: out.saturating_sub(progress), exact, upcoming })
 }
 
+// ---------------------------------------------------------------------------- aired episodes
+//
+// How many episodes have aired, and the list's two-part progress bar (issue #1), ported from
+// Taiga (https://github.com/erengy/taiga, GPL-3.0-or-later, Copyright (C) 2010-2021 Eren Okka):
+// `src/v1/media/anime_util.cpp` (`GetLastEpisodeNumber`, `EstimateLastAiredEpisodeNumber`,
+// `EstimateEpisodeCount`, `GetProgressRatios`). Kotora's own data comes first: AniList's exact
+// next airing and the weekly timetable ([`to_watch`]) stand in for Taiga's `last_aired_episode`.
+
+/// Episodes aired so far ([`aired`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Aired {
+    pub count: u32,
+    /// From the service's own data (a finished show's count, AniList's next airing still
+    /// ahead) or the user's progress; else an estimate ("~8 aired").
+    pub exact: bool,
+}
+
+/// Taiga's `EstimateLastAiredEpisodeNumber`: a TV series airs weekly, so the weeks since its
+/// start date give the last aired episode. The airing hour is unknown, so a day less counts
+/// (Japan's date). Past 13 weeks it is not reliable (breaks, sports), so nothing.
+pub fn aired_by_start_date(format: &str, start_date: &str, episodes: Option<u32>, now: i64) -> Option<u32> {
+    if format != "tv" {
+        return None;
+    }
+    let start = time::parse_date(start_date)?;
+    let today_japan = (now + JST).div_euclid(86_400);
+    let diff = today_japan - start - 1;
+    if diff < 0 {
+        return None;
+    }
+    let weeks = (diff / 7) as u32;
+    match episodes.filter(|&n| n > 0) {
+        Some(n) if weeks >= n => Some(n),
+        _ if weeks < 13 => Some(weeks + 1),
+        _ => None,
+    }
+}
+
+/// Episodes of a show aired at `now` (Taiga's `GetLastEpisodeNumber`):
+///
+/// - Finished airing: the episode count (none known: nothing).
+/// - Else the most of: the user's progress, Kotora's count ([`to_watch`]: AniList's exact next
+///   airing, else the weekly timetable) and, with neither, Taiga's start-date estimate.
+///
+/// `None`: nothing known beyond the progress.
+#[allow(clippy::too_many_arguments)]
+pub fn aired(air_status: &str, format: &str, episodes: Option<u32>, start_date: Option<&str>, next: Option<NextAiring>, estimate: Option<Timetable>, progress: u32, now: i64) -> Option<Aired> {
+    let episodes = episodes.filter(|&n| n > 0);
+    if air_status == "finished_airing" {
+        return episodes.map(|count| Aired { count, exact: true });
+    }
+    let (count, exact) = match to_watch(air_status, episodes, next, estimate, progress, now) {
+        Some(w) => (w.out, w.exact),
+        None => (start_date.and_then(|d| aired_by_start_date(format, d, episodes, now))?, false),
+    };
+    Some(if progress >= count { Aired { count: progress, exact: true } } else { Aired { count, exact } })
+}
+
+/// Taiga's `EstimateEpisodeCount`: the count, or for a show with none yet a guess from the
+/// episodes aired. Most TV series run 12 or 13 episodes, else two or four seasons, so 12, 26 or
+/// 52; past 50 nothing.
+pub fn estimate_episodes(episodes: Option<u32>, aired: u32) -> Option<u32> {
+    match episodes.filter(|&n| n > 0) {
+        Some(n) => Some(n),
+        None if aired < 12 => Some(12),
+        None if aired < 24 => Some(26),
+        None if aired < 50 => Some(52),
+        None => None,
+    }
+}
+
+/// Taiga's `GetProgressRatios`: how much of the bar the aired episodes and the watched ones
+/// fill, `(aired, watched)` in 0..=1. With no count even estimated, aired is 85% of the bar
+/// (80% once watched up to it) and watched at most 80%.
+pub fn progress_ratios(episodes: Option<u32>, aired: u32, watched: u32) -> (f32, f32) {
+    let (a, w) = match estimate_episodes(episodes, aired.max(watched)) {
+        Some(t) => (aired as f32 / t as f32, watched as f32 / t as f32),
+        None => {
+            let a = if aired == 0 { 0.0 } else if aired > watched { 0.85 } else { 0.8 };
+            let w = if watched == 0 || aired == 0 { 0.0 } else { (0.8 * watched as f32 / aired as f32).min(0.8) };
+            (a, w)
+        }
+    };
+    (a.clamp(0.0, 1.0), w.clamp(0.0, 1.0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Taiga's start-date estimate: TV only, a day's slack for the unknown hour, the count at
+    /// most, nothing past 13 weeks.
+    #[test]
+    fn aired_by_the_start_date_as_taiga_does() {
+        let noon = |d: &str| at(d, 12, 0, JST);
+        assert_eq!(aired_by_start_date("tv", "2026-10-03", Some(12), noon("2026-10-03")), None, "the start day itself: hour unknown");
+        assert_eq!(aired_by_start_date("tv", "2026-10-03", Some(12), noon("2026-10-04")), Some(1));
+        assert_eq!(aired_by_start_date("tv", "2026-10-03", Some(12), noon("2026-10-10")), Some(1), "a week after the start: still one (the day's slack)");
+        assert_eq!(aired_by_start_date("tv", "2026-10-03", Some(12), noon("2026-10-11")), Some(2));
+        assert_eq!(aired_by_start_date("tv", "2026-10-03", Some(12), noon("2027-03-01")), Some(12), "the count at most");
+        assert_eq!(aired_by_start_date("tv", "2026-10-03", None, noon("2026-12-26")), Some(12), "week 11 + 1");
+        assert_eq!(aired_by_start_date("tv", "2026-10-03", None, noon("2027-01-04")), None, "past 13 weeks: not reliable");
+        assert_eq!(aired_by_start_date("ona", "2026-10-03", Some(12), noon("2026-10-11")), None, "TV only");
+        assert_eq!(aired_by_start_date("tv", "2026-10", Some(12), noon("2026-10-11")), None, "no day");
+    }
+
+    #[test]
+    fn aired_takes_the_best_data_and_never_less_than_the_progress() {
+        let next = NextAiring { episode: 5, at: at("2026-11-21", 23, 30, JST) };
+        let now = at("2026-11-20", 12, 0, JST);
+        // Finished: all aired; no count, nothing to say.
+        assert_eq!(aired("finished_airing", "tv", Some(12), None, None, None, 3, now), Some(Aired { count: 12, exact: true }));
+        assert_eq!(aired("finished_airing", "tv", None, None, None, None, 3, now), None);
+        // AniList's exact next airing beats the timetable (7 by now).
+        assert_eq!(aired("currently_airing", "tv", Some(12), None, Some(next), Some(show()), 1, now), Some(Aired { count: 4, exact: true }));
+        // The timetable alone: an estimate.
+        assert_eq!(aired("currently_airing", "tv", Some(12), None, None, Some(show()), 1, now), Some(Aired { count: 7, exact: false }));
+        // Watched past it: the progress.
+        assert_eq!(aired("currently_airing", "tv", Some(12), None, None, Some(show()), 9, now), Some(Aired { count: 9, exact: true }));
+        // No slot time: Taiga's start-date estimate (week 7 since 2026-10-03).
+        assert_eq!(aired("currently_airing", "tv", Some(12), Some("2026-10-03"), None, None, 0, now), Some(Aired { count: 7, exact: false }));
+        assert_eq!(aired("currently_airing", "ona", Some(12), Some("2026-10-03"), None, None, 0, now), None);
+        // Not aired yet: none.
+        assert_eq!(aired("not_yet_aired", "tv", Some(12), None, None, None, 0, now), Some(Aired { count: 0, exact: true }));
+    }
+
+    #[test]
+    fn progress_ratios_as_taiga_draws_them() {
+        assert_eq!(progress_ratios(Some(12), 8, 5), (8.0 / 12.0, 5.0 / 12.0));
+        assert_eq!(progress_ratios(Some(12), 12, 12), (1.0, 1.0));
+        // No count: 12, 26 or 52 by the episodes out.
+        assert_eq!(progress_ratios(None, 3, 1), (3.0 / 12.0, 1.0 / 12.0));
+        assert_eq!(progress_ratios(None, 20, 18), (20.0 / 26.0, 18.0 / 26.0));
+        assert_eq!(progress_ratios(None, 0, 0), (0.0, 0.0));
+        // Past 50 with no count: 85% aired, watched up to 80%.
+        assert_eq!(progress_ratios(None, 100, 50), (0.85, 0.4));
+        assert_eq!(progress_ratios(None, 100, 100), (0.8, 0.8));
+        assert_eq!(estimate_episodes(None, 60), None);
+    }
 
     #[test]
     fn to_watch_from_anilist_exactly() {
