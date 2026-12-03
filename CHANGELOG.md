@@ -9,7 +9,9 @@ All notable changes to Kotora. Versions follow [semantic versioning](https://sem
   Settings → Detection has a new switch under "Update automatically", off by default (`[updates] auto_skips`).
   With both on, a confident match that jumps past episodes (or chapters or volumes) you haven't marked, such as the
   shows you were already watching before you installed Kotora, is recorded at once instead of asked. The
-  notification and the banner say what was skipped, and Undo is still there. Kotora still asks for an episode that
+  notification and the banner say what was skipped ("Updated automatically · Skipped episodes 8–10 · Waiting to
+  sync"), and Undo is still there. The banner and the notification say it too when you press Update yourself on an
+  episode that skips, whatever the sync state. Kotora still asks for an episode that
   hasn't aired yet, a rewatch, a player seen only by its open file, and a match it isn't sure of.
 
 ### Packaging

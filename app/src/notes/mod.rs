@@ -373,7 +373,10 @@ impl State {
         let asks = !recorded && (self.offer().is_some() || self.rewatch_offer().is_some());
         match act {
             Act::Update if current && asks => match self.record(false) {
-                Ok((title, ep)) => self.notify_recorded(&title, ep, None),
+                Ok((title, ep)) => {
+                    let skipped = self.now.as_ref().and_then(|n| n.recorded).and_then(|r| r.skipped);
+                    self.notify_recorded(&title, ep, skipped);
+                }
                 Err(_) => self.open_from_note(),
             },
             Act::NotNow if current && asks => {
@@ -608,6 +611,7 @@ mod tests {
     fn an_automatic_skip_says_what_it_skipped() {
         let mut s = fresh();
         (s.prefs.auto, s.prefs.auto_skips) = (true, true);
+        assert!(s.prefs.notify.recorded, "on by default");
         s.now_seen(Some(seen("Lanterns of Kirigaoka - 09.mkv", true)));
         assert_eq!(progress(&s), 9);
         let n = shown(&s);
@@ -620,6 +624,18 @@ mod tests {
         s.now_seen(Some(seen("Lanterns of Kirigaoka - 09.mkv", true)));
         assert_eq!(progress(&s), 5);
         assert_eq!(shown(&s).iter().map(|n| n.kind).collect::<Vec<_>>(), [Kind::Offer]);
+    }
+
+    /// Update from the notification's button, for an episode that skips, says so too.
+    #[test]
+    fn a_skip_recorded_by_the_button_says_what_it_skipped() {
+        let mut s = fresh();
+        s.now_seen(Some(seen("Lanterns of Kirigaoka - 09.mkv", true)));
+        assert!(s.note_action("kotora-0-ep9", Act::Update));
+        assert_eq!(progress(&s), 9);
+        let n = shown(&s);
+        let last = n.last().unwrap();
+        assert_eq!((last.kind, last.summary.as_str(), last.body.as_str()), (Kind::Recorded, "Recorded \u{b7} Ep 9", "Lanterns of Kirigaoka \u{b7} Skipped episodes 6\u{2013}8"));
     }
 
     #[test]

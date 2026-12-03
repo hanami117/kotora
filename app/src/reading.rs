@@ -91,6 +91,28 @@ fn offer_skip(o: &Offer, chapters: u32, volumes: u32) -> Option<(&'static str, (
     }
 }
 
+/// The banner's second line after a mark: how it was marked, what it skipped (by hand or
+/// automatically), and where the change is ("Waiting to sync", "Sent to AniList", ...):
+/// "Marked automatically \u{b7} Skipped chapters 8\u{2013}10 \u{b7} Waiting to sync".
+pub(crate) fn marked_line(s: &State, m: &Marked) -> String {
+    let finished = m.old_rereading && s.manga.entries.iter().any(|e| e.id == m.id && !e.rereading);
+    let sent = if s.service == kotora_core::service::ServiceId::AniList { "Sent to AniList" } else { "Sent to MyAnimeList" };
+    let waiting = s.manga.entries.iter().find(|e| e.id == m.id).and_then(|e| e.waiting).unwrap_or(sent);
+    let how = match (m.auto, m.completed) {
+        _ if m.reread => "Reread started",
+        (true, _) if finished => "Marked automatically \u{b7} Reread finished",
+        (false, _) if finished => "Marked \u{b7} Reread finished",
+        (true, true) => "Marked automatically \u{b7} Completed",
+        (false, true) => "Marked \u{b7} Completed",
+        (true, false) => "Marked automatically",
+        (false, false) => "Marked",
+    };
+    match offer_skip(&m.offer, m.old_chapters, m.old_volumes).filter(|_| !m.reread) {
+        Some((what, skip)) => format!("{how} \u{b7} Skipped {} \u{b7} {waiting}", core_reading::skipped_text(what, skip)),
+        None => format!("{how} \u{b7} {waiting}"),
+    }
+}
+
 /// A chapter (or volume) marked from here, for Undo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Marked {
@@ -1261,7 +1283,14 @@ impl State {
                 Ok((title, o)) if self.reading.current.as_ref().and_then(|r| r.marked).is_some_and(|m| m.reread) => {
                     self.notify_reading(NoteKind::ReadRecorded, format!("Started rereading from {}", o.start_label()), title);
                 }
-                Ok((title, o)) => self.notify_reading(NoteKind::ReadRecorded, format!("Marked {} as read", o.label()), title),
+                Ok((title, o)) => {
+                    let skip = self.reading.current.as_ref().and_then(|r| r.marked).and_then(|m| offer_skip(&m.offer, m.old_chapters, m.old_volumes));
+                    let body = match skip {
+                        Some((what, skip)) => format!("{title} \u{b7} Skipped {}", core_reading::skipped_text(what, skip)),
+                        None => title,
+                    };
+                    self.notify_reading(NoteKind::ReadRecorded, format!("Marked {} as read", o.label()), body);
+                }
                 Err(_) => self.open_reading(),
             },
             Act::NotNow if asks => {
@@ -1737,25 +1766,10 @@ pub fn banner(s: &State) -> El {
         .child(el().size(8.0, 8.0).radius(4.0).fill(PAL.accent))
         .child(reading_cover(s, r, 36.0, 52.0, 12.0));
     if let Some(m) = r.marked {
-        let finished = m.old_rereading && s.manga.entries.iter().any(|e| e.id == m.id && !e.rereading);
-        let how = match (m.auto, m.completed) {
-            _ if m.reread => "Reread started",
-            (true, _) if finished => "Marked automatically \u{b7} Reread finished",
-            (false, _) if finished => "Marked \u{b7} Reread finished",
-            (true, true) => "Marked automatically \u{b7} Completed",
-            (false, true) => "Marked \u{b7} Completed",
-            (true, false) => "Marked automatically",
-            (false, false) => "Marked",
-        };
         let (lead, what) = if m.reread { ("Rereading ", format!(" from {}", m.offer.start_label())) } else { ("Read ", format!(" {}", m.offer.label())) };
-        let waiting = s.manga.entries.iter().find(|e| e.id == m.id).and_then(|e| e.waiting).unwrap_or(if s.service == kotora_core::service::ServiceId::AniList { "Sent to AniList" } else { "Sent to MyAnimeList" });
-        // An automatic mark that jumped past chapters says so, so it can be undone knowingly.
-        let how = match offer_skip(&m.offer, m.old_chapters, m.old_volumes).filter(|_| m.auto && !m.reread) {
-            Some((what, skip)) => format!("{how} \u{b7} Skipped {}", core_reading::skipped_text(what, skip)),
-            None => how.to_string(),
-        };
+        let how = marked_line(s, &m);
         return b
-            .child(col().grow(1.0).min_w(0.0).gap(3.0).child(line(lead, title, what)).child(text(format!("{how} \u{b7} {waiting}")).key("rd-banner/how").font(theme::LABEL).color(PAL.dim)))
+            .child(col().grow(1.0).min_w(0.0).gap(3.0).child(line(lead, title, what)).child(text(how).key("rd-banner/how").font(theme::LABEL).color(PAL.dim).truncate().min_w(0.0)))
             .child(button("rd-banner/undo", "Undo", false, Some(State::undo_reading)))
             .child(ghost("rd-banner/close", "Close", |s| {
                 s.dismiss_reading();

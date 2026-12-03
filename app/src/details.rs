@@ -221,6 +221,7 @@ impl State {
                         old_rewatching: false,
                         old_times: 0,
                         rewatch: false,
+                        skipped: None,
                     });
                     n.acted = true;
                     n.dismissed = false;

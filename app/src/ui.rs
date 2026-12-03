@@ -2024,6 +2024,28 @@ pub(crate) fn ghost(key: &str, label: &str, f: impl Fn(&mut State) + 'static) ->
         .child(text(label.to_string()).font(theme::LABEL_BTN).color(PAL.dim))
 }
 
+/// The recorded banner's second line: how it was recorded, what it skipped (by hand or
+/// automatically), and where the change is ("Waiting to sync", "Sent to MyAnimeList", ...):
+/// "Updated automatically \u{b7} Skipped episodes 8\u{2013}10 \u{b7} Waiting to sync".
+pub(crate) fn recorded_line(s: &State, r: &crate::now::Recorded) -> String {
+    let finished = r.old_rewatching && s.entries.iter().any(|e| e.id == r.id && !e.rewatching);
+    let sent = if s.service == kotora_core::service::ServiceId::AniList { "Sent to AniList" } else { "Sent to MyAnimeList" };
+    let waiting = s.entries.iter().find(|e| e.id == r.id).and_then(|e| e.waiting).unwrap_or(sent);
+    let how = match (r.auto, r.completed) {
+        _ if r.rewatch => "Rewatch started",
+        (true, _) if finished => "Updated automatically \u{b7} Rewatch finished",
+        (false, _) if finished => "Updated \u{b7} Rewatch finished",
+        (true, true) => "Updated automatically \u{b7} Completed",
+        (false, true) => "Updated \u{b7} Completed",
+        (true, false) => "Updated automatically",
+        (false, false) => "Updated",
+    };
+    match r.skipped.filter(|_| !r.rewatch) {
+        Some(skip) => format!("{how} \u{b7} Skipped {} \u{b7} {waiting}", kotora_core::recognize::skipped_text("episode", skip)),
+        None => format!("{how} \u{b7} {waiting}"),
+    }
+}
+
 /// The banner on top of every page: the offer (Update / Not now / Wrong anime…), or an episode
 /// recorded from here (Undo).
 fn banner(s: &State) -> El {
@@ -2054,22 +2076,7 @@ fn banner(s: &State) -> El {
             .child(text(tail).font(theme::BODY).color(PAL.text))
     };
     if let Some(r) = n.recorded {
-        let finished = r.old_rewatching && s.entries.iter().any(|e| e.id == r.id && !e.rewatching);
-        let how = match (r.auto, r.completed) {
-            _ if r.rewatch => "Rewatch started",
-            (true, _) if finished => "Updated automatically \u{b7} Rewatch finished",
-            (false, _) if finished => "Updated \u{b7} Rewatch finished",
-            (true, true) => "Updated automatically \u{b7} Completed",
-            (false, true) => "Updated \u{b7} Completed",
-            (true, false) => "Updated automatically",
-            (false, false) => "Updated",
-        };
-        let waiting = s.entries.iter().find(|e| e.id == r.id).and_then(|e| e.waiting).unwrap_or(if s.service == kotora_core::service::ServiceId::AniList { "Sent to AniList" } else { "Sent to MyAnimeList" });
-        // An automatic update that jumped past episodes says so, so it can be undone knowingly.
-        let how = match kotora_core::recognize::skipped(r.old_progress, r.episode).filter(|_| r.auto && !r.rewatch) {
-            Some(skip) => format!("{how} \u{b7} Skipped {}", kotora_core::recognize::skipped_text("episode", skip)),
-            None => how.to_string(),
-        };
+        let how = recorded_line(s, &r);
         b = b
             .child(
                 col()
@@ -2077,7 +2084,7 @@ fn banner(s: &State) -> El {
                     .min_w(0.0)
                     .gap(3.0)
                     .child(line("Recorded ", title, format!(" episode {}", r.episode)))
-                    .child(text(format!("{how} \u{b7} {waiting}")).key("banner/how").font(theme::LABEL).color(PAL.dim)),
+                    .child(text(how).key("banner/how").font(theme::LABEL).color(PAL.dim).truncate().min_w(0.0)),
             )
             .child(button("banner/undo", "Undo", false, Some(State::undo_record)))
             .child(ghost("banner/close", "Close", |s| {

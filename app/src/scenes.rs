@@ -283,6 +283,19 @@ pub const SCENES: &[Scene] = &[
         reading(s, "Inkwell Cartographers v12 c120.cbz", 40);
         s.go(Page::NowPlaying);
     }),
+    // Auto and "Also when it skips": chapter 123 at 119 is marked at once; the banner says
+    // it skipped chapters 121\u{2013}122, and where the change is.
+    ("now-reading-recorded-skip", |s| {
+        (s.prefs.auto, s.prefs.auto_skips) = (true, true);
+        reading(s, "Inkwell Cartographers - Ch. 123.cbz", 40);
+        s.go(Page::NowPlaying);
+    }),
+    // The same by hand (Mark read pressed on a skip).
+    ("now-reading-recorded-skip-manual", |s| {
+        reading(s, "Inkwell Cartographers - Ch. 123.cbz", 40);
+        let _ = s.confirm_reading();
+        s.go(Page::NowPlaying);
+    }),
     // A completed manga read again: the banner asks "Reading it again?", Now Playing offers the reread.
     ("now-reading-reread-offer", |s| reading(s, "Cobalt Postman v04 c031.cbz", 40)),
     ("now-reading-reread-offer-page", |s| {
@@ -891,6 +904,31 @@ pub const SCENES: &[Scene] = &[
         (s.prefs.auto, s.prefs.auto_skips) = (true, true);
         playing_file(s, "[Hoshi] Lanterns of Kirigaoka - 07 (1080p).mkv");
         reached(s);
+    }),
+    // The same, episode 9 at progress 5, while the change waits for sync: the banner's second
+    // line has the skip between "Updated automatically" and the sync state.
+    ("now-playing-recorded-skip-waiting", |s| {
+        (s.prefs.auto, s.prefs.auto_skips) = (true, true);
+        playing_file(s, "[Hoshi] Lanterns of Kirigaoka - 09 (1080p).mkv");
+        reached(s);
+        if let Some(e) = s.entries.iter_mut().find(|e| e.id == 0) {
+            e.waiting = Some("Waiting to sync");
+        }
+    }),
+    // And when the sync failed.
+    ("now-playing-recorded-skip-failed", |s| {
+        (s.prefs.auto, s.prefs.auto_skips) = (true, true);
+        playing_file(s, "[Hoshi] Lanterns of Kirigaoka - 09 (1080p).mkv");
+        reached(s);
+        if let Some(e) = s.entries.iter_mut().find(|e| e.id == 0) {
+            e.waiting = Some("Sync failed");
+        }
+    }),
+    // Update pressed by hand on an episode that skips: the banner says so too.
+    ("now-playing-recorded-skip-manual", |s| {
+        playing_file(s, "[Hoshi] Lanterns of Kirigaoka - 09 (1080p).mkv");
+        reached(s);
+        let _ = s.confirm_offer();
     }),
     // "Update automatically" on, but episode 6 hasn't aired yet by the estimate: it asks.
     ("now-playing-offer-not-aired", |s| {
@@ -3321,6 +3359,16 @@ mod tests {
         let rt = render("now-playing-recorded-skip", (1280.0, 800.0));
         assert!(rt.find("banner/undo").is_some() && rt.find("banner/note").is_none());
         assert!(rt.state.now.as_ref().unwrap().recorded.is_some_and(|r| r.auto && r.episode == 7 && r.old_progress == 5));
+        // The skip stays in the second line whatever the sync state, and by hand too.
+        for name in ["now-playing-recorded-skip-waiting", "now-playing-recorded-skip-failed", "now-playing-recorded-skip-manual"] {
+            let rt = render(name, (1280.0, 800.0));
+            assert!(rt.find("banner/how").is_some() && rt.find("banner/undo").is_some(), "{name}");
+            assert_eq!(rt.state.now.as_ref().unwrap().recorded.map(|r| r.skipped), Some(Some((6, 8))), "{name}");
+        }
+        for name in ["now-reading-recorded-skip", "now-reading-recorded-skip-manual"] {
+            let rt = render(name, (1280.0, 800.0));
+            assert!(rt.find("rd-banner/how").is_some() && rt.find("rd-banner/undo").is_some(), "{name}");
+        }
         assert!(render("now-playing-unsure", (1280.0, 800.0)).find("np/yes").is_some());
         let rt = render("now-playing-picking", (1280.0, 800.0));
         assert!(rt.find("np-picker").is_some() && rt.find("pick/0").is_some() && rt.find("pick/none").is_some());

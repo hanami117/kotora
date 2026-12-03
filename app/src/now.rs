@@ -93,6 +93,9 @@ pub struct Recorded {
     pub old_times: u32,
     /// This record started a rewatch.
     pub rewatch: bool,
+    /// The episodes it jumped past (`recognize::skipped`), for the banner: said for an automatic
+    /// record and for an Update by hand. `None` for a rewatch or an add.
+    pub skipped: Option<(u32, u32)>,
 }
 
 /// What the detection glue sends with each report of the followed player.
@@ -588,7 +591,7 @@ impl State {
         self.edit_playing(id, Change { progress: Some(ep), status, ..Default::default() })?;
         let completed = old_status != Status::Completed && self.entries.iter().any(|e| e.id == id && e.status == Status::Completed);
         if let Some(n) = &mut self.now {
-            n.recorded = Some(Recorded { id, episode: ep, old_progress, old_status, completed, auto, old_rewatching, old_times, rewatch: false });
+            n.recorded = Some(Recorded { id, episode: ep, old_progress, old_status, completed, auto, old_rewatching, old_times, rewatch: false, skipped: kotora_core::recognize::skipped(old_progress, ep) });
             n.acted = true;
             n.picking = false;
         }
@@ -607,7 +610,7 @@ impl State {
         let change = start.merge(Change { progress: Some(ep), ..Default::default() }.completes(&cur, e.episodes));
         self.edit_playing(id, change)?;
         if let Some(n) = &mut self.now {
-            n.recorded = Some(Recorded { id, episode: ep, old_progress, old_status, completed: false, auto: false, old_rewatching: false, old_times, rewatch: true });
+            n.recorded = Some(Recorded { id, episode: ep, old_progress, old_status, completed: false, auto: false, old_rewatching: false, old_times, rewatch: true, skipped: None });
             n.acted = true;
             n.picking = false;
         }
@@ -1042,6 +1045,51 @@ mod tests {
             v.track.playing.duration = None;
         }
         v
+    }
+
+    /// The banner's second line says what a record skipped, by hand or automatically, in every
+    /// sync state, and nothing for a record that skipped nothing.
+    #[test]
+    fn the_recorded_banner_says_what_was_skipped_in_every_sync_state() {
+        let line = |s: &State| crate::ui::recorded_line(s, &s.now.as_ref().unwrap().recorded.unwrap());
+        let states = [
+            (None, "Sent to MyAnimeList"),
+            (Some("Waiting to sync"), "Waiting to sync"),
+            (Some("Sync failed"), "Sync failed"),
+            (Some("Conflict in queue"), "Conflict in queue"),
+        ];
+        for (waiting, said) in states {
+            // Automatic, episode 9 at progress 5: episodes 6\u{2013}8.
+            let mut s = fresh();
+            (s.prefs.auto, s.prefs.auto_skips) = (true, true);
+            s.now_seen(Some(seen("Lanterns of Kirigaoka - 09.mkv", Some(0), true, true)));
+            s.entries.iter_mut().find(|e| e.id == 0).unwrap().waiting = waiting;
+            assert_eq!(line(&s), format!("Updated automatically \u{b7} Skipped episodes 6\u{2013}8 \u{b7} {said}"));
+            // By hand (it asked first): the same, without "automatically".
+            let mut s = fresh();
+            s.now_seen(Some(seen("Lanterns of Kirigaoka - 09.mkv", Some(0), true, true)));
+            s.record(false).unwrap();
+            s.entries.iter_mut().find(|e| e.id == 0).unwrap().waiting = waiting;
+            assert_eq!(line(&s), format!("Updated \u{b7} Skipped episodes 6\u{2013}8 \u{b7} {said}"));
+            // The next episode skips nothing.
+            let mut s = fresh();
+            s.now_seen(Some(seen("Lanterns of Kirigaoka - 06.mkv", Some(0), true, true)));
+            s.record(false).unwrap();
+            s.entries.iter_mut().find(|e| e.id == 0).unwrap().waiting = waiting;
+            assert_eq!(line(&s), format!("Updated \u{b7} {said}"));
+        }
+        // One episode skipped is singular; the last episode adds "Completed".
+        let mut s = fresh();
+        s.now_seen(Some(seen("Lanterns of Kirigaoka - 07.mkv", Some(0), true, true)));
+        s.record(false).unwrap();
+        assert_eq!(line(&s), "Updated \u{b7} Skipped episode 6 \u{b7} Waiting to sync", "a record queues a change");
+        let mut s = fresh();
+        (s.prefs.auto, s.prefs.auto_skips) = (true, true);
+        s.now_seen(Some(seen("Lanterns of Kirigaoka - 12.mkv", Some(0), true, true)));
+        assert_eq!(line(&s), "Updated automatically \u{b7} Completed \u{b7} Skipped episodes 6\u{2013}11 \u{b7} Waiting to sync");
+        // Undo drops the line with the record.
+        s.undo_record();
+        assert!(s.now.as_ref().unwrap().recorded.is_none());
     }
 
     fn progress(s: &State) -> u32 {

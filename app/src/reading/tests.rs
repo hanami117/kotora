@@ -523,3 +523,25 @@ fn not_now_to_a_reread_holds_and_a_manga_not_completed_is_never_asked() {
     fake(&mut s, "Cobalt Postman c200.cbz", 40);
     assert!(s.reread_offer().is_none() && !s.reading_banner());
 }
+
+#[test]
+fn the_marked_banner_says_what_was_skipped_in_every_sync_state() {
+    let line = |s: &State| marked_line(s, &s.reading.current.as_ref().unwrap().marked.unwrap());
+    for (waiting, said) in [(None, "Sent to MyAnimeList"), (Some("Waiting to sync"), "Waiting to sync"), (Some("Sync failed"), "Sync failed"), (Some("Conflict in queue"), "Conflict in queue")] {
+        // Automatic: chapter 123 at 120 skips chapters 121\u{2013}122.
+        let mut s = state();
+        (s.prefs.auto, s.prefs.auto_skips) = (true, true);
+        fake(&mut s, "Inkwell Cartographers v12 c120.cbz", 40);
+        fake(&mut s, "Inkwell Cartographers - Ch. 123.cbz", 40);
+        s.manga.entries.iter_mut().find(|e| e.id == 1).unwrap().waiting = waiting;
+        assert_eq!(line(&s), format!("Marked automatically \u{b7} Skipped chapters 121\u{2013}122 \u{b7} {said}"));
+        // By hand: the same without "automatically".
+        let mut s = state();
+        fake(&mut s, "Inkwell Cartographers v12 c120.cbz", 40);
+        s.mark_reading(false).unwrap();
+        fake(&mut s, "Inkwell Cartographers - Ch. 123.cbz", 40);
+        s.mark_reading(false).unwrap();
+        s.manga.entries.iter_mut().find(|e| e.id == 1).unwrap().waiting = waiting;
+        assert_eq!(line(&s), format!("Marked \u{b7} Skipped chapters 121\u{2013}122 \u{b7} {said}"));
+    }
+}
