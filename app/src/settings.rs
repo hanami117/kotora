@@ -95,7 +95,7 @@ impl Section {
                 }
                 vec![
                     (Some("Players"), players),
-                    (Some("Recording episodes"), vec![Row::Auto, Row::Threshold, Row::KeepHigher]),
+                    (Some("Recording episodes"), vec![Row::Auto, Row::AutoSkips, Row::Threshold, Row::KeepHigher]),
                     (Some("Players without setup"), vec![Row::ProcessScan, Row::ProcessMinutes]),
                 ]
             }
@@ -154,6 +154,8 @@ pub enum Row {
     /// macOS: VLC is read through its web interface.
     VlcWeb,
     Auto,
+    /// With Auto: also a sure match that skips episodes or chapters.
+    AutoSkips,
     Threshold,
     KeepHigher,
     ProcessScan,
@@ -219,6 +221,7 @@ impl Row {
             Row::FillVolumes => "fill-volumes",
             Row::VlcWeb => "vlc-web",
             Row::Auto => "auto",
+            Row::AutoSkips => "auto-skips",
             Row::Threshold => "threshold",
             Row::KeepHigher => "keep-higher",
             Row::ProcessScan => "process-scan",
@@ -295,6 +298,7 @@ const SPECS: &[Spec] = &[
     spec(Row::ImportManga, Section::Account, "Import manga list\u{2026}", "Read a MyAnimeList manga XML export and add it to your manga list.", "import restore load upload xml gz mal myanimelist file manga chapters volumes move transfer merge"),
     spec(Row::VlcWeb, Section::Detection, "VLC web interface", if cfg!(windows) { "VLC reports through its web interface, with a password." } else { "VLC on the Mac reports through its web interface, with a password." }, "vlc web interface http password lua config.toml"),
     spec(Row::Auto, Section::Detection, "Update automatically", "Record confident matches without asking.", "auto automatic ask before updating ask first confirm record"),
+    spec(Row::AutoSkips, Section::Detection, "Also when it skips episodes", AUTO_SKIPS_NOTE, "skip skips skipped skipping jump jumps episodes chapters volumes auto automatic automatically gap missing already watching before existing catch up new user"),
     spec(Row::Threshold, Section::Detection, "Offer the update at", "Share of the episode watched.", "threshold percent percentage watched progress 70 80 90 100"),
     spec(Row::KeepHigher, Section::Detection, "Keep the higher progress in conflicts", "When only the progress differs and yours is higher, Kotora sends yours.", "conflict conflicts sync queue progress"),
     spec(Row::ProcessScan, Section::Detection, if cfg!(windows) { "Find players without setup" } else { "Find players by their open files" }, "No setup, but no position or pause.", "process open files proc lsof scan no setup window title command line zero config"),
@@ -322,6 +326,9 @@ const SPECS: &[Spec] = &[
     spec(Row::Links, Section::About, "Links", "kotora.moe and the source code.", "website site github source code links kotora.moe"),
     spec(Row::Support, Section::About, "Support Kotora", "Kotora is free. You can support it on Ko-fi.", "support donate donation kofi ko-fi tip heart"),
 ];
+
+/// What "Also when it skips episodes" does (Settings → Detection).
+const AUTO_SKIPS_NOTE: &str = "Record a confident match even if it jumps past episodes or chapters you haven\u{2019}t marked, e.g. shows you were already watching before Kotora.";
 
 /// A player row's search words beyond its name.
 fn player_words(sw: Switch) -> &'static str {
@@ -995,12 +1002,16 @@ fn row_el(s: &State, r: Row) -> El {
             if p.vlc_set_up { pill("set/vlc-web", "Set up", PAL.ok()) } else { pill("set/vlc-web", "Not set up", PAL.faint) },
         ),
         Row::Auto => {
-            let now = if p.auto {
-                "On: confident matches are recorded at once, with Undo in the banner. Unsure matches, and players seen by their open file only, still ask."
-            } else {
-                "Off: a banner and a notification ask first; nothing changes until you click Update. Off by default."
+            let now = match (p.auto, p.auto_skips) {
+                (true, false) => "On: confident matches are recorded at once, with Undo in the banner. Unsure matches, episodes that skip ahead, and players seen by their open file only, still ask.",
+                (true, true) => "On: confident matches are recorded at once, with Undo in the banner. Unsure matches, episodes not aired yet, rewatches, and players seen by their open file only, still ask.",
+                (false, _) => "Off: a banner and a notification ask first; nothing changes until you click Update. Off by default.",
             };
             line("Update automatically", now, switch("set/auto".into(), "Update automatically", p.auto, State::set_auto))
+        }
+        Row::AutoSkips => {
+            let note = if p.auto { AUTO_SKIPS_NOTE.to_string() } else { format!("{AUTO_SKIPS_NOTE} Turn on Update automatically first.") };
+            line("Also when it skips episodes", note, switch_if("set/auto-skips".into(), "Also when it skips episodes", p.auto_skips, p.auto, State::set_auto_skips))
         }
         Row::Threshold => {
             let next = THRESHOLDS[(THRESHOLDS.iter().position(|t| *t == p.threshold).unwrap_or(1) + 1) % THRESHOLDS.len()];

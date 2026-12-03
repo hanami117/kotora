@@ -356,6 +356,11 @@ pub fn skipped(chapters: u32, chapter: u32) -> Option<(u32, u32)> {
     crate::recognize::skipped(chapters, chapter)
 }
 
+/// What a skip says in words ("chapters 121\u{2013}122"); see [`crate::recognize::skipped_text`].
+pub fn skipped_text(noun: &str, skip: (u32, u32)) -> String {
+    crate::recognize::skipped_text(noun, skip)
+}
+
 // ------------------------------------------------------------------------------- the watcher
 
 /// How far back the first look goes: a comic read just before Kotora started still counts.

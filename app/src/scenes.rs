@@ -885,6 +885,13 @@ pub const SCENES: &[Scene] = &[
         playing_file(s, "[Hoshi] Lanterns of Kirigaoka - 07 (1080p).mkv");
         reached(s);
     }),
+    // "Update automatically" and "Also when it skips episodes" on: episode 7 at progress 5 is
+    // recorded at once, and the banner says it skipped episode 6.
+    ("now-playing-recorded-skip", |s| {
+        (s.prefs.auto, s.prefs.auto_skips) = (true, true);
+        playing_file(s, "[Hoshi] Lanterns of Kirigaoka - 07 (1080p).mkv");
+        reached(s);
+    }),
     // "Update automatically" on, but episode 6 hasn't aired yet by the estimate: it asks.
     ("now-playing-offer-not-aired", |s| {
         s.prefs.auto = true;
@@ -1893,6 +1900,12 @@ pub const SCENES: &[Scene] = &[
         s.prefs.auto = true;
         s.prefs.threshold = 90;
         s.prefs.keep_higher = false;
+        crate::settings::open(s, Section::Detection);
+    }),
+    // "Update automatically" and "Also when it skips episodes" both on.
+    ("settings-auto-skips-on", |s| {
+        s.prefs.auto = true;
+        s.prefs.auto_skips = true;
         crate::settings::open(s, Section::Detection);
     }),
     // Settings → Startup with both switches on.
@@ -3304,6 +3317,10 @@ mod tests {
         assert!(render("now-playing-offer", (960.0, 600.0)).find("banner/update").is_some());
         let rt = render("now-playing-recorded", (1280.0, 800.0));
         assert!(rt.find("banner/undo").is_some() && rt.find("banner/update").is_none());
+        // An automatic update that skipped says so, and has its Undo.
+        let rt = render("now-playing-recorded-skip", (1280.0, 800.0));
+        assert!(rt.find("banner/undo").is_some() && rt.find("banner/note").is_none());
+        assert!(rt.state.now.as_ref().unwrap().recorded.is_some_and(|r| r.auto && r.episode == 7 && r.old_progress == 5));
         assert!(render("now-playing-unsure", (1280.0, 800.0)).find("np/yes").is_some());
         let rt = render("now-playing-picking", (1280.0, 800.0));
         assert!(rt.find("np-picker").is_some() && rt.find("pick/0").is_some() && rt.find("pick/none").is_some());
@@ -3342,6 +3359,14 @@ mod tests {
         }
         let rt = render("settings-auto-on", (1360.0, 860.0));
         assert!(rt.find("set/auto").is_some() && rt.state.prefs.auto);
+        // "Also when it skips episodes" sits under "Update automatically": dimmed while that is off.
+        for (scene, auto, skips) in [("settings-detection", false, false), ("settings-auto-on", true, false), ("settings-auto-skips-on", true, true)] {
+            let rt = render(scene, (1360.0, 860.0));
+            let (a, b, c) = (rt.find("set/auto").unwrap(), rt.find("set/auto-skips").unwrap(), rt.find("set/threshold").unwrap());
+            assert_eq!((rt.state.prefs.auto, rt.state.prefs.auto_skips), (auto, skips), "{scene}");
+            assert!(a.1 < b.1 && b.1 < c.1, "{scene}: under Update automatically, above the threshold");
+            assert!((a.0 - b.0).abs() < 1.0, "{scene}: the two switches line up");
+        }
         assert!(render("settings-players-off", (1360.0, 860.0)).find("set/switch/vlc").is_some());
     }
 

@@ -479,6 +479,11 @@ pub fn skipped(progress: u32, episode: u32) -> Option<(u32, u32)> {
     (episode > progress.saturating_add(1)).then(|| (progress + 1, episode - 1))
 }
 
+/// What a skip says in words: "episode 7" or "episodes 7\u{2013}9" (`noun` is "episode", "chapter" or "volume").
+pub fn skipped_text(noun: &str, (a, b): (u32, u32)) -> String {
+    if a == b { format!("{noun} {a}") } else { format!("{noun}s {a}\u{2013}{b}") }
+}
+
 #[cfg(test)]
 mod tests;
 

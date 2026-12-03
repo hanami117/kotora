@@ -131,6 +131,8 @@ pub struct Relation {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Prefs {
     pub auto: bool,
+    /// With `auto`: a sure match that skips episodes is recorded too (`[updates] auto_skips`).
+    pub auto_skips: bool,
     pub threshold: u8,
     pub keep_higher: bool,
     pub players: kotora_core::config::Players,
@@ -174,7 +176,7 @@ pub struct Prefs {
 impl Default for Prefs {
     fn default() -> Self {
         let u = kotora_core::config::Updates::default();
-        Prefs { auto: u.auto, threshold: u.threshold, keep_higher: u.keep_higher_progress, players: Default::default(), vlc_set_up: false, precise_answered: false, iina_precise_answered: false, notify: Default::default(), sources: Default::default(), titles: Default::default(), theme: Default::default(), intro: true, views: Default::default(), manga_views: Default::default(), login: Default::default(), login_busy: false, background: false, check_updates: true, page_keys: Default::default(), open_on: Default::default(), start_mode: Default::default(), discord: Default::default() }
+        Prefs { auto: u.auto, auto_skips: u.auto_skips, threshold: u.threshold, keep_higher: u.keep_higher_progress, players: Default::default(), vlc_set_up: false, precise_answered: false, iina_precise_answered: false, notify: Default::default(), sources: Default::default(), titles: Default::default(), theme: Default::default(), intro: true, views: Default::default(), manga_views: Default::default(), login: Default::default(), login_busy: false, background: false, check_updates: true, page_keys: Default::default(), open_on: Default::default(), start_mode: Default::default(), discord: Default::default() }
     }
 }
 
@@ -182,6 +184,7 @@ impl Prefs {
     pub fn from_config(c: &kotora_core::config::Config) -> Prefs {
         Prefs {
             auto: c.updates.auto,
+            auto_skips: c.updates.auto_skips,
             threshold: c.updates.threshold,
             keep_higher: c.updates.keep_higher_progress,
             players: c.players.clone(),
@@ -378,14 +381,24 @@ impl State {
 
     /// Why the offer asks even with "Update automatically" on: "Episode 9 hasn't aired yet
     /// (expected Sat Nov 21, 15:30)", or "Skips episode 7" (two or more ahead of the progress).
+    /// The skip is only a reason to ask while "Also when it skips episodes" is off
+    /// ([`State::skips_ask`]); the banner still names it.
     pub fn offer_note(&self) -> Option<String> {
+        self.not_aired_note().or_else(|| self.skip_note())
+    }
+
+    /// "Episode 9 hasn't aired yet (expected Sat Nov 21, 15:30)": always asked, whatever the settings.
+    fn not_aired_note(&self) -> Option<String> {
         let (i, ep) = self.offer()?;
-        let e = &self.entries[i];
-        if let Some(na) = self.not_aired(e.id, &Change { progress: Some(ep), ..Default::default() }) {
-            return Some(format!("Episode {ep} hasn't aired yet{}", self.expected_text(na.expected)));
-        }
-        let (a, b) = kotora_core::recognize::skipped(e.progress, ep)?;
-        Some(if a == b { format!("Skips episode {a}") } else { format!("Skips episodes {a}\u{2013}{b}") })
+        let na = self.not_aired(self.entries[i].id, &Change { progress: Some(ep), ..Default::default() })?;
+        Some(format!("Episode {ep} hasn't aired yet{}", self.expected_text(na.expected)))
+    }
+
+    /// "Skips episode 7" / "Skips episodes 7\u{2013}9".
+    fn skip_note(&self) -> Option<String> {
+        let (i, ep) = self.offer()?;
+        let skip = kotora_core::recognize::skipped(self.entries[i].progress, ep)?;
+        Some(format!("Skips {}", kotora_core::recognize::skipped_text("episode", skip)))
     }
 
     /// "Watching it again?": a completed entry plays, with the episode a rewatch starts at.
@@ -525,15 +538,18 @@ impl State {
         let title = self.entries[i].title.clone();
         // A player seen by its open file only knows no position or pause: the time open is a
         // guess, so it always asks, even with "Update automatically" on. So does an episode that
-        // would skip one, or that hasn't aired yet by the estimate.
+        // hasn't aired yet by the estimate, and one that would skip one unless "Also when it skips
+        // episodes" is on.
         let note = self.offer_note();
-        let auto = may_record && self.prefs.auto && now.sure() && now.via != crate::precise::VIA_PROCESS && note.is_none();
+        let skip = kotora_core::recognize::skipped(self.entries[i].progress, ep);
+        let asks = self.not_aired_note().is_some() || (skip.is_some() && !self.prefs.auto_skips);
+        let auto = may_record && self.prefs.auto && now.sure() && now.via != crate::precise::VIA_PROCESS && !asks;
         if let Some(n) = &mut self.now {
             n.acted = true;
         }
         if auto {
             if self.record(true).is_ok() {
-                self.notify_recorded(&title, ep);
+                self.notify_recorded(&title, ep, skip);
             }
         } else {
             let q = if self.now.as_ref().is_some_and(Now::sure) { "Update" } else { "Not sure: update" };
@@ -748,6 +764,12 @@ impl State {
     pub fn set_auto(&mut self, on: bool) {
         self.prefs.auto = on;
         crate::detect::save_setting(self, "updates", "auto", on.to_string());
+    }
+
+    /// "Also when it skips episodes" (Settings → Detection), only with "Update automatically".
+    pub fn set_auto_skips(&mut self, on: bool) {
+        self.prefs.auto_skips = on;
+        crate::detect::save_setting(self, "updates", "auto_skips", on.to_string());
     }
 
     pub fn next_threshold(&mut self) {
@@ -1187,6 +1209,71 @@ mod tests {
         s.now_seen(Some(seen("Lanterns of Kirigaoka - 06.mkv", Some(0), true, true)));
         assert_eq!(progress(&s), 6);
         assert!(s.now.as_ref().unwrap().recorded.is_some_and(|r| r.auto));
+    }
+
+    /// "Also when it skips episodes" (`auto_skips`) lets a sure match that jumps past episodes
+    /// record by itself, with the skip said in the banner. Everything else still asks.
+    #[test]
+    fn auto_skips_records_a_sure_skip_and_still_asks_for_the_rest() {
+        let skip = |s: &mut State, file: &str| s.now_seen(Some(seen(file, Some(0), true, true)));
+        // Auto and auto_skips: episode 7 at progress 5 records, as an automatic update.
+        let mut s = fresh();
+        (s.prefs.auto, s.prefs.auto_skips) = (true, true);
+        skip(&mut s, "Lanterns of Kirigaoka - 07.mkv");
+        assert_eq!(progress(&s), 7);
+        let r = s.now.as_ref().unwrap().recorded.unwrap();
+        assert!(r.auto && r.old_progress == 5 && r.episode == 7);
+        // Three ahead too; Undo puts the progress back.
+        let mut s = fresh();
+        (s.prefs.auto, s.prefs.auto_skips) = (true, true);
+        skip(&mut s, "Lanterns of Kirigaoka - 09.mkv");
+        assert_eq!(progress(&s), 9);
+        s.undo_record();
+        assert_eq!(progress(&s), 5);
+        // Default off (and auto only): asks, as before.
+        let mut s = fresh();
+        s.prefs.auto = true;
+        assert!(!s.prefs.auto_skips, "off by default");
+        skip(&mut s, "Lanterns of Kirigaoka - 07.mkv");
+        assert_eq!(progress(&s), 5);
+        assert!(s.banner() && s.now.as_ref().unwrap().recorded.is_none());
+        // Without "Update automatically" the switch changes nothing: it asks.
+        let mut s = fresh();
+        s.prefs.auto_skips = true;
+        skip(&mut s, "Lanterns of Kirigaoka - 07.mkv");
+        assert_eq!(progress(&s), 5);
+        assert!(s.banner() && s.now.as_ref().unwrap().recorded.is_none());
+        // Not aired yet by the estimate: always asks (progress 5, aired up to 6: episode 8).
+        let mut s = fresh();
+        (s.prefs.auto, s.prefs.auto_skips) = (true, true);
+        crate::model::airing_entry(&mut s, 0, 6);
+        skip(&mut s, "Lanterns of Kirigaoka - 08.mkv");
+        assert_eq!(progress(&s), 5, "not aired: asks");
+        assert!(s.offer_note().unwrap().starts_with("Episode 8 hasn't aired yet"), "said first");
+        assert!(s.banner() && s.now.as_ref().unwrap().recorded.is_none());
+        // Unsure match: asks.
+        let mut s = fresh();
+        (s.prefs.auto, s.prefs.auto_skips) = (true, true);
+        s.now_seen(Some(seen("Lantern of Kirigaoka - 07.mkv", Some(0), false, true)));
+        assert_eq!(progress(&s), 5, "unsure: asks");
+        // Seen by its open file only: asks.
+        let mut s = fresh();
+        (s.prefs.auto, s.prefs.auto_skips) = (true, true);
+        s.now_seen(Some(seen_via("Lanterns of Kirigaoka - 07.mkv", true, true)));
+        assert_eq!(progress(&s), 5, "process: asks");
+        assert!(s.banner() && s.offer_note().as_deref() == Some("Skips episode 6"));
+        // A rewatch of a completed show: asks, never starts by itself.
+        let mut s = fresh();
+        (s.prefs.auto, s.prefs.auto_skips) = (true, true);
+        let id = s.entries.iter().find(|e| e.status == Status::Completed && !e.rewatching && e.episodes == Some(12)).unwrap().id;
+        s.now_seen(Some(seen("Some Show - 05.mkv", Some(id), true, true)));
+        assert!(s.rewatch_offer().is_some() && s.now.as_ref().unwrap().recorded.is_none(), "rewatch: asks");
+        assert_eq!(s.entries.iter().find(|e| e.id == id).unwrap().progress, 12);
+        // The next episode records either way.
+        let mut s = fresh();
+        (s.prefs.auto, s.prefs.auto_skips) = (true, true);
+        skip(&mut s, "Lanterns of Kirigaoka - 06.mkv");
+        assert_eq!(progress(&s), 6);
     }
 
     /// Detection never records an episode past the airing estimate by itself: it asks, and says

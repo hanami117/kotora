@@ -4,6 +4,14 @@ All notable changes to Kotora. Versions follow [semantic versioning](https://sem
 
 ## [Unreleased]
 
+### Added
+- **Update automatically, also when it skips episodes** ([#3](https://github.com/hanami117/kotora/issues/3)):
+  Settings → Detection has a new switch under "Update automatically", off by default (`[updates] auto_skips`).
+  With both on, a confident match that jumps past episodes (or chapters or volumes) you haven't marked, such as the
+  shows you were already watching before you installed Kotora, is recorded at once instead of asked. The
+  notification and the banner say what was skipped, and Undo is still there. Kotora still asks for an episode that
+  hasn't aired yet, a rewatch, a player seen only by its open file, and a match it isn't sure of.
+
 ### Packaging
 - **Linux AppImage:** `Kotora-<version>-x86_64.AppImage` (and `Kotora-x86_64.AppImage`, the same file under a
   stable name) runs on any x86_64 distribution with glibc 2.35 or later: Ubuntu 22.04+, Debian 12+, Fedora 36+.

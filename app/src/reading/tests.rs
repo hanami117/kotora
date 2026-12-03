@@ -64,6 +64,40 @@ fn auto_marks_a_sure_match_but_asks_for_a_skip() {
 }
 
 #[test]
+fn auto_skips_marks_a_sure_skip_and_still_asks_for_the_rest() {
+    // Auto and auto_skips: chapter 123 at 120 is marked, as an automatic mark.
+    let mut s = state();
+    (s.prefs.auto, s.prefs.auto_skips) = (true, true);
+    fake(&mut s, "Inkwell Cartographers v12 c120.cbz", 40);
+    fake(&mut s, "Inkwell Cartographers - Ch. 123.cbz", 40);
+    let m = s.reading.current.as_ref().unwrap().marked.unwrap();
+    assert!(m.auto && m.old_chapters == 120);
+    assert_eq!(entry(&s, 1).chapters, 123);
+    assert_eq!(s.reading_note(), None, "marked: nothing left to offer");
+    // Undo puts the chapters back.
+    s.undo_reading();
+    assert_eq!(entry(&s, 1).chapters, 120);
+    // A skipped volume is marked too.
+    let mut s = state();
+    (s.prefs.auto, s.prefs.auto_skips) = (true, true);
+    fake(&mut s, "Night Shift Alchemist v04.cbz", 40);
+    assert_eq!((entry(&s, 6).volumes, entry(&s, 6).chapters), (4, 0));
+    // Off by default: asks (the test above), and the switch alone, without auto, asks too.
+    let mut s = state();
+    s.prefs.auto_skips = true;
+    fake(&mut s, "Inkwell Cartographers v12 c120.cbz", 40);
+    assert!(s.reading.current.as_ref().unwrap().marked.is_none(), "no auto: asks");
+    assert_eq!(entry(&s, 1).chapters, 119);
+    // An unsure match still asks, skip or not.
+    let mut s = state();
+    (s.prefs.auto, s.prefs.auto_skips) = (true, true);
+    fake(&mut s, "Inkwell Cartographer c125.cbz", 40);
+    let r = s.reading.current.as_ref().unwrap();
+    assert!(!r.sure() && r.marked.is_none());
+    assert_eq!(entry(&s, 1).chapters, 119);
+}
+
+#[test]
 fn an_unsure_match_never_marks_by_itself() {
     let mut s = state();
     s.prefs.auto = true;

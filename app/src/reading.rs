@@ -81,6 +81,16 @@ pub struct Mark {
     pub rereading: bool,
 }
 
+/// What marking `o` would skip, from the counts before: "chapter" or "volume" and the first and
+/// last number jumped past. A chapter wins over a volume, as in the offer.
+fn offer_skip(o: &Offer, chapters: u32, volumes: u32) -> Option<(&'static str, (u32, u32))> {
+    match (o.chapter, o.volume) {
+        (Some(c), _) => Some(("chapter", core_reading::skipped(chapters, c)?)),
+        (None, Some(v)) => Some(("volume", core_reading::skipped(volumes, v)?)),
+        _ => None,
+    }
+}
+
 /// A chapter (or volume) marked from here, for Undo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Marked {
@@ -908,12 +918,8 @@ impl State {
     pub fn reading_note(&self) -> Option<String> {
         let (i, o) = self.reading_offer()?;
         let e = &self.manga.entries[i];
-        let (what, (a, b)) = match (o.chapter, o.volume) {
-            (Some(c), _) => ("chapter", core_reading::skipped(e.chapters, c)?),
-            (None, Some(v)) => ("volume", core_reading::skipped(e.volumes, v)?),
-            _ => return None,
-        };
-        Some(if a == b { format!("Skips {what} {a}") } else { format!("Skips {what}s {a}\u{2013}{b}") })
+        let (what, skip) = offer_skip(&o, e.chapters, e.volumes)?;
+        Some(format!("Skips {}", core_reading::skipped_text(what, skip)))
     }
 
     /// The reading banner shows (the anime one wins when both would).
@@ -978,14 +984,20 @@ impl State {
         let title = self.manga.entries[i].title.clone();
         let note = self.reading_note();
         // An open file only (no page) is a guess: always ask, as for a player seen by its file.
-        let auto = may_record && self.prefs.auto && r.sure() && !r.read.weak && note.is_none();
+        // So does a skip, unless "Also when it skips chapters" is on.
+        let skip = self.manga.entries.get(i).and_then(|e| offer_skip(&o, e.chapters, e.volumes));
+        let auto = may_record && self.prefs.auto && r.sure() && !r.read.weak && (skip.is_none() || self.prefs.auto_skips);
         if let Some(r) = &mut self.reading.current {
             r.acted = true;
         }
         log(format_args!("{}: {} of {title}", if auto { "marking" } else { "asks" }, o.label()));
         if auto {
             if self.mark_reading(true).is_ok() {
-                self.notify_reading(NoteKind::ReadRecorded, format!("Marked {} as read", o.label()), title);
+                let body = match skip {
+                    Some((what, skip)) => format!("{title} \u{b7} Skipped {}", core_reading::skipped_text(what, skip)),
+                    None => title,
+                };
+                self.notify_reading(NoteKind::ReadRecorded, format!("Marked {} as read", o.label()), body);
             }
         } else {
             let q = if self.reading.current.as_ref().is_some_and(Reading::sure) { "Mark" } else { "Not sure: mark" };
@@ -1737,6 +1749,11 @@ pub fn banner(s: &State) -> El {
         };
         let (lead, what) = if m.reread { ("Rereading ", format!(" from {}", m.offer.start_label())) } else { ("Read ", format!(" {}", m.offer.label())) };
         let waiting = s.manga.entries.iter().find(|e| e.id == m.id).and_then(|e| e.waiting).unwrap_or(if s.service == kotora_core::service::ServiceId::AniList { "Sent to AniList" } else { "Sent to MyAnimeList" });
+        // An automatic mark that jumped past chapters says so, so it can be undone knowingly.
+        let how = match offer_skip(&m.offer, m.old_chapters, m.old_volumes).filter(|_| m.auto && !m.reread) {
+            Some((what, skip)) => format!("{how} \u{b7} Skipped {}", core_reading::skipped_text(what, skip)),
+            None => how.to_string(),
+        };
         return b
             .child(col().grow(1.0).min_w(0.0).gap(3.0).child(line(lead, title, what)).child(text(format!("{how} \u{b7} {waiting}")).key("rd-banner/how").font(theme::LABEL).color(PAL.dim)))
             .child(button("rd-banner/undo", "Undo", false, Some(State::undo_reading)))

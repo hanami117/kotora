@@ -12,6 +12,7 @@
 //!
 //! [updates]
 //! auto = false                 # record confident matches without asking (off by default)
+//! auto_skips = false           # ...also when it jumps past episodes or chapters you haven't marked
 //! threshold = 80               # % of the episode after which it counts
 //! keep_higher_progress = true  # a progress-only conflict where ours is higher sends ours
 //!
@@ -698,6 +699,9 @@ pub struct Notices {
 #[serde(default)]
 pub struct Updates {
     pub auto: bool,
+    /// With `auto`: a sure match that skips episodes (or chapters) is recorded too, instead of asked.
+    /// Not aired yet, a rewatch, a player seen by its open file and unsure matches still ask.
+    pub auto_skips: bool,
     /// Percent, 50–100.
     pub threshold: u8,
     pub keep_higher_progress: bool,
@@ -705,7 +709,7 @@ pub struct Updates {
 
 impl Default for Updates {
     fn default() -> Self {
-        Updates { auto: false, threshold: 80, keep_higher_progress: true }
+        Updates { auto: false, auto_skips: false, threshold: 80, keep_higher_progress: true }
     }
 }
 
@@ -1236,6 +1240,29 @@ mod tests {
     }
 
     #[test]
+    fn auto_skips_is_off_by_default_and_round_trips() {
+        // An old config, from before the key, still reads, with the switch off.
+        let old = Config::parse("[updates]\nauto = true\nthreshold = 90\n").unwrap();
+        assert!(old.updates.auto && !old.updates.auto_skips && old.updates.threshold == 90);
+        assert!(Config::parse("[updates]\nauto_skips = true\n").unwrap().updates.auto_skips);
+        // Written with the settings writer: the other keys and the comments stay.
+        let dir = std::env::temp_dir().join(format!("kotora-auto-skips-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("config.toml");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, "# mine\n[updates]\nauto = true # on\nthreshold = 90\n").unwrap();
+        write_setting(&path, "updates", "auto_skips", "true").unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("# mine\n[updates]\nauto = true # on\nthreshold = 90\n"), "{text}");
+        let c = Config::load(&path).unwrap();
+        assert!(c.updates.auto && c.updates.auto_skips && c.updates.threshold == 90);
+        write_setting(&path, "updates", "auto_skips", "false").unwrap();
+        assert!(!Config::load(&path).unwrap().updates.auto_skips);
+        assert!(write_setting(&path, "updates", "auto_skips", "\"yes\"").is_err(), "a value the reader refuses is not written");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn save_service_keeps_the_rest_and_the_mode() {
         let dir = std::env::temp_dir().join(format!("kotora-svc-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1278,7 +1305,7 @@ mod tests {
     #[test]
     fn defaults_ask_first() {
         let c = Config::parse("[mal]\nclient_id = \"x\"\n").unwrap();
-        assert_eq!(c.updates, Updates { auto: false, threshold: 80, keep_higher_progress: true });
+        assert_eq!(c.updates, Updates { auto: false, auto_skips: false, threshold: 80, keep_higher_progress: true });
         assert!(c.players.mpv && c.players.vlc && c.players.other_mpris);
         assert_eq!((c.vlc.port, c.vlc.password.as_str()), (8080, ""));
         assert!(!c.notices.mpv_precise);

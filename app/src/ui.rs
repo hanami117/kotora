@@ -2065,6 +2065,11 @@ fn banner(s: &State) -> El {
             (false, false) => "Updated",
         };
         let waiting = s.entries.iter().find(|e| e.id == r.id).and_then(|e| e.waiting).unwrap_or(if s.service == kotora_core::service::ServiceId::AniList { "Sent to AniList" } else { "Sent to MyAnimeList" });
+        // An automatic update that jumped past episodes says so, so it can be undone knowingly.
+        let how = match kotora_core::recognize::skipped(r.old_progress, r.episode).filter(|_| r.auto && !r.rewatch) {
+            Some(skip) => format!("{how} \u{b7} Skipped {}", kotora_core::recognize::skipped_text("episode", skip)),
+            None => how.to_string(),
+        };
         b = b
             .child(
                 col()
@@ -2072,7 +2077,7 @@ fn banner(s: &State) -> El {
                     .min_w(0.0)
                     .gap(3.0)
                     .child(line("Recorded ", title, format!(" episode {}", r.episode)))
-                    .child(text(format!("{how} \u{b7} {waiting}")).font(theme::LABEL).color(PAL.dim)),
+                    .child(text(format!("{how} \u{b7} {waiting}")).key("banner/how").font(theme::LABEL).color(PAL.dim)),
             )
             .child(button("banner/undo", "Undo", false, Some(State::undo_record)))
             .child(ghost("banner/close", "Close", |s| {

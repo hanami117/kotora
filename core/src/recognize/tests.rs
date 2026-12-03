@@ -174,6 +174,13 @@ fn a_record_two_or_more_ahead_skips_episodes() {
     assert_eq!(skipped(u32::MAX, 3), None);
 }
 
+#[test]
+fn a_skip_is_said_in_words() {
+    assert_eq!(skipped_text("episode", (6, 6)), "episode 6");
+    assert_eq!(skipped_text("episode", (6, 8)), "episodes 6\u{2013}8");
+    assert_eq!(skipped_text("chapter", (121, 122)), "chapters 121\u{2013}122");
+}
+
 /// Upstream anitomy's own test data, when given: `KOTORA_ANITOMY_DATA=/path/to/data.json
 /// cargo test -p kotora-core anitomy_upstream -- --ignored --nocapture`. Prints how many file names
 /// get the title and episode upstream expects. Not in the repo (it holds real release names).

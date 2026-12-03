@@ -304,10 +304,15 @@ impl State {
         self.notes.show(Note { id, kind, summary, body, tail });
     }
 
-    /// "Recorded · Ep 6", with Undo. With the switch off, the offer's notification goes.
-    pub(crate) fn notify_recorded(&mut self, title: &str, ep: u32) {
+    /// "Recorded · Ep 6", with Undo; `skipped`: the episodes it jumped past ("Skipped episodes 3–5").
+    /// With the switch off, the offer's notification goes.
+    pub(crate) fn notify_recorded(&mut self, title: &str, ep: u32, skipped: Option<(u32, u32)>) {
         if self.prefs.notify.recorded {
-            self.notify(Kind::Recorded, format!("Recorded \u{b7} Ep {ep}"), title.to_string());
+            let body = match skipped {
+                Some(skip) => format!("{title} \u{b7} Skipped {}", kotora_core::recognize::skipped_text("episode", skip)),
+                None => title.to_string(),
+            };
+            self.notify(Kind::Recorded, format!("Recorded \u{b7} Ep {ep}"), body);
         } else {
             self.withdraw_note();
         }
@@ -368,7 +373,7 @@ impl State {
         let asks = !recorded && (self.offer().is_some() || self.rewatch_offer().is_some());
         match act {
             Act::Update if current && asks => match self.record(false) {
-                Ok((title, ep)) => self.notify_recorded(&title, ep),
+                Ok((title, ep)) => self.notify_recorded(&title, ep, None),
                 Err(_) => self.open_from_note(),
             },
             Act::NotNow if current && asks => {
@@ -597,6 +602,24 @@ mod tests {
         assert_eq!(n.iter().map(|n| n.kind).collect::<Vec<_>>(), [Kind::Recorded]);
         assert_eq!(n[0].text(false), "Lanterns of Kirigaoka Undo is in Kotora's banner.");
         assert_eq!(n[0].text(true), "Lanterns of Kirigaoka");
+    }
+
+    #[test]
+    fn an_automatic_skip_says_what_it_skipped() {
+        let mut s = fresh();
+        (s.prefs.auto, s.prefs.auto_skips) = (true, true);
+        s.now_seen(Some(seen("Lanterns of Kirigaoka - 09.mkv", true)));
+        assert_eq!(progress(&s), 9);
+        let n = shown(&s);
+        assert_eq!(n.iter().map(|n| n.kind).collect::<Vec<_>>(), [Kind::Recorded]);
+        assert_eq!(n[0].summary, "Recorded \u{b7} Ep 9");
+        assert_eq!(n[0].body, "Lanterns of Kirigaoka \u{b7} Skipped episodes 6\u{2013}8");
+        // Off (the default): it asks, and the offer says why.
+        let mut s = fresh();
+        s.prefs.auto = true;
+        s.now_seen(Some(seen("Lanterns of Kirigaoka - 09.mkv", true)));
+        assert_eq!(progress(&s), 5);
+        assert_eq!(shown(&s).iter().map(|n| n.kind).collect::<Vec<_>>(), [Kind::Offer]);
     }
 
     #[test]
