@@ -96,12 +96,11 @@ chmod +x Kotora-x86_64.AppImage
 ./Kotora-x86_64.AppImage
 ```
 
-`./Kotora-x86_64.AppImage kot status` runs `kot`. To have a plain `kot` command, put a two-line script on your
-`PATH`:
+`./Kotora-x86_64.AppImage kot status` runs `kot`. For a plain `kot` command, link the AppImage under that name
+on your `PATH`:
 
 ```sh
-printf '#!/bin/sh\nexec "%s" kot "$@"\n' "$PWD/Kotora-x86_64.AppImage" > ~/.local/bin/kot
-chmod +x ~/.local/bin/kot
+ln -s "$PWD/Kotora-x86_64.AppImage" ~/.local/bin/kot
 ```
 
 The AppImage mounts itself with FUSE (`fusermount` or `fusermount3`, on most desktops already; no `libfuse2`

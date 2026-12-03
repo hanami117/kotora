@@ -127,11 +127,25 @@ cat >"$appdir/AppRun" <<'APPRUN'
 # Kotora's AppImage entry point.
 #   ./Kotora-x86_64.AppImage [options]      the app (--version, --hidden, --snap ..., as the plain binary)
 #   ./Kotora-x86_64.AppImage kot [args]     the kot command line
-#   a link named kot to the AppImage         kot as well, with a runtime that sets ARGV0 to the link's name
-#                                            (the pinned type2-runtime sets the resolved path, so the docs
-#                                            suggest a two-line wrapper script instead)
+#   a link named kot to the AppImage         kot as well (see "name" below)
 HERE=$(dirname "$(readlink -f "$0")")
-case "${ARGV0##*/}" in
+# The name the AppImage was started under, so that a link named kot runs kot. The runtime puts it in
+# ARGV0. AppImageLauncher, which takes over every AppImage through binfmt_misc, starts the runtime with
+# TARGET_APPIMAGE set, and the runtime then puts that resolved path in ARGV0. The name is still the
+# runtime's argv[0], which names the FUSE mount point ($TMPDIR/.mount_ + its first 6 characters + 6
+# letters or digits) or, with --appimage-extract-and-run, is argv[0] of the runtime that waits for this
+# script.
+name=${ARGV0##*/}
+if [ -n "${TARGET_APPIMAGE:-}" ]; then
+    case "${APPDIR##*/}" in
+        .mount_kot??????|.mount_kot.*) name=kot ;;
+        appimage_extracted_*)
+            name=$(tr '\0' '\n' <"/proc/$PPID/cmdline" 2>/dev/null | head -n 1)
+            name=${name##*/}
+            ;;
+    esac
+fi
+case "$name" in
     kot|kot.*) exec "$HERE/usr/bin/kot" "$@" ;;
 esac
 if [ "${1:-}" = kot ]; then
