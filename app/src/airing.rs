@@ -232,6 +232,8 @@ pub struct Airing {
     pub untimed: Vec<(usize, String)>,
     pub week: Vec<WeekRow>,
     pub cards: Vec<Card>,
+    /// The season grid's rows near the screen: only they ask for covers (`art::Near`).
+    pub near: crate::art::Near,
     /// Local midnight that starts today (the first of the 7 days).
     pub day0: i64,
     /// Today's weekday, Monday 0 … Sunday 6.
@@ -1511,27 +1513,35 @@ fn grid(s: &State, width: f32) -> El {
     }
     let rows = n.div_ceil(per);
     col().key("airing/grid-scroll").scroll(ScrollSpec { stick_bottom: false }).grow(1.0).min_h(0.0).child(
-        col().key("airing/grid").growth(GrowthSpec::default()).virtual_rows(
-            rows,
-            CARD_ROW_H,
-            move |s: &State, r| s.airing.cards.get(r * per).map_or_else(|| format!("gone-{r}"), |c| format!("cards/{}", s.airing.shown()[c.show].id)).into(),
-            move |s: &State, r| {
-                let mut line = row().px(theme::PAGE_PAD).pb(CARD_GAP).gap(CARD_GAP).items_start();
-                for c in s.airing.cards.iter().skip(r * per).take(per) {
-                    line = line.child(card(s, c));
-                }
-                line
-            },
-        ),
+        col()
+            .key("airing/grid")
+            .growth(GrowthSpec::default())
+            .virtual_rows(
+                rows,
+                CARD_ROW_H,
+                move |s: &State, r| s.airing.cards.get(r * per).map_or_else(|| format!("gone-{r}"), |c| format!("cards/{}", s.airing.shown()[c.show].id)).into(),
+                move |s: &State, r| {
+                    let near = s.airing.near.near(r);
+                    let mut line = row().px(theme::PAGE_PAD).pb(CARD_GAP).gap(CARD_GAP).items_start();
+                    for c in s.airing.cards.iter().skip(r * per).take(per) {
+                        line = line.child(card(s, c, near));
+                    }
+                    line
+                },
+            )
+            .on_visible_rows(|s: &mut State, r| s.airing.near.seen(r)),
     )
 }
 
-fn card(s: &State, c: &Card) -> El {
+/// A season card. `near`: its row is near the screen and asks for its cover; a far row only
+/// draws a cover already in memory (`art::Near`).
+fn card(s: &State, c: &Card, near: bool) -> El {
     let a = &s.airing.shown()[c.show];
     let id = a.id;
     let title = s.airing_title(c.show);
     let tile = cover(id, title, CARD_W, CARD_COVER_H, 24.0).radius(theme::R_MD);
-    let mut art = match s.covers.get(id, a.cover_url.as_deref(), CARD_W, CARD_COVER_H) {
+    let img = if near { s.covers.get(id, a.cover_url.as_deref(), CARD_W, CARD_COVER_H) } else { s.covers.peek(id, a.cover_url.as_deref(), CARD_W, CARD_COVER_H) };
+    let mut art = match img {
         Some(img) => tile.child(el().absolute(0.0, 0.0).size(CARD_W, CARD_COVER_H).radius(theme::R_MD).pixels(img.pixels())),
         None => tile,
     };
@@ -2789,5 +2799,63 @@ mod fetch_tests {
             }
         });
         println!("first rows: before {before:?}, after {:?}; current season whole after {:?}; all done {:?}", first.get().unwrap(), whole.get().unwrap(), t1.elapsed());
+    }
+
+    /// Issue #2: posters on the Airing page flashed between the cover and the tile. The grid
+    /// builds its rows two viewports either side of the screen; at 2x that was more covers than
+    /// the memory budget, so each landing cover pushed out one still drawn, which loaded again,
+    /// for ever. Every landing redraws the page (`invalidate`), as `Covers::loaded` does. A
+    /// settled page must load nothing more, also after scrolling away and back, and every card
+    /// on screen draws its cover. A large window at 2x: even the rows near the screen alone
+    /// (`art::Near`) pass the budget there.
+    #[test]
+    fn a_full_season_grid_at_2x_loads_each_cover_once() {
+        let mut s = State::fake();
+        s.covers.attach(rune::ImageCache::new(Arc::new(|| {})));
+        s.covers.fake();
+        let (season, base) = fake_season();
+        let shows: Vec<SeasonAnime> = (0..400u32).map(|i| SeasonAnime { id: 20_000 + i, cover_url: Some(format!("https://cdn.example.invalid/m{i}.jpg")), ..base[i as usize % base.len()].clone() }).collect();
+        s.airing.tz = Some(3600);
+        s.airing_show(season, shows);
+        s.go(Page::Airing);
+        s.airing_view(View::Season);
+        let (w, h) = (2560.0, 1440.0);
+        let mut rt = rune::Runtime::new(s, crate::ui::view, (w, h), rune::Env { system_dark: true, scale: 2.0 });
+        let settle = |rt: &mut rune::Runtime<State>| {
+            for _ in 0..40 {
+                rt.invalidate();
+                rt.frame(1.0 / 60.0);
+            }
+        };
+        settle(&mut rt);
+        let on_screen = |rt: &rune::Runtime<State>| {
+            let cards: Vec<u32> = rt
+                .elements()
+                .into_iter()
+                .filter(|e| !e.exiting && e.rect[1] + e.rect[3] > 0.0 && e.rect[1] < h)
+                .filter_map(|e| e.key.as_deref()?.rsplit_once("card/")?.1.parse().ok())
+                .collect();
+            assert!(cards.len() >= 50, "four rows of cards at least: {}", cards.len());
+            for &id in &cards {
+                assert!(rt.state.covers.peek(id, Some("x"), CARD_W, CARD_COVER_H).is_some(), "card {id} on screen shows the tile");
+            }
+        };
+        on_screen(&rt);
+        for round in 0..3 {
+            let before = rt.state.covers.loads();
+            settle(&mut rt);
+            assert_eq!(rt.state.covers.loads(), before, "round {round}: a settled page loads covers again");
+            // Scroll a few screens down, then back to the top.
+            let dy = if round % 2 == 0 { -40.0 } else { 40.0 };
+            for _ in 0..120 {
+                rt.wheel(1200.0, 700.0, dy);
+                rt.frame(1.0 / 60.0);
+            }
+            settle(&mut rt);
+            on_screen(&rt);
+        }
+        // Rows far from the screen don't hold their covers: memory stays near the budget.
+        let (n, _) = rt.state.covers.usage();
+        assert!(n < 400, "{n} covers kept");
     }
 }

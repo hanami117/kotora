@@ -201,10 +201,10 @@ fn outlined(s: &State, e: &MEntry, c: El, r: f32) -> El {
 }
 
 /// Grid: the poster with its badges and a progress strip, the title and the progress under it.
-fn card_dense(s: &State, e: &MEntry, st: Status) -> El {
+fn card_dense(s: &State, e: &MEntry, st: Status, near: bool) -> El {
     let z = DENSE;
     let always = st == Status::Watching && has_next(s, e);
-    let mut p = look::poster(s, cover_id(e.id), &e.title, e.cover_url.as_deref(), z.w, z.poster_h, theme::R_MD)
+    let mut p = look::poster_in(s, near, cover_id(e.id), &e.title, e.cover_url.as_deref(), z.w, z.poster_h, theme::R_MD)
         .clip_rounded(theme::R_MD)
         .child(badges(e))
         .child(el().pin(Some(0.0), None, Some(0.0), Some(0.0)).h(4.0).fill(PAL.bg.alpha(0.7)).child(el().w(z.w * e.fraction()).h_full().fill(status_color(e))))
@@ -223,9 +223,9 @@ fn card_dense(s: &State, e: &MEntry, st: Status) -> El {
 }
 
 /// Large: the poster, two lines of title, a bar, the progress, the score and `+1`.
-fn card_large(s: &State, e: &MEntry) -> El {
+fn card_large(s: &State, e: &MEntry, near: bool) -> El {
     let z = LARGE;
-    let p = look::poster(s, cover_id(e.id), &e.title, e.cover_url.as_deref(), z.w, z.poster_h, 0.0).child(badges(e)).child(hover_layer(s, e, false));
+    let p = look::poster_in(s, near, cover_id(e.id), &e.title, e.cover_url.as_deref(), z.w, z.poster_h, 0.0).child(badges(e)).child(hover_layer(s, e, false));
     let plus = if has_next(s, e) { plus_on_poster(e.id, e.plus_unit()).h(26.0).px(10.0) } else { el() };
     let c = col()
         .key(format!("card/m{}", e.id))
@@ -256,19 +256,25 @@ pub fn cards(s: &State, st: Status, width: f32) -> El {
     s.grid.per_row.set(per);
     let rows = s.manga.rows.len().div_ceil(per);
     col().key(format!("manga-grid-scroll/{}", st.slug())).scroll(ScrollSpec { stick_bottom: false }).grow(1.0).min_h(0.0).child(
-        col().key("grid").growth(GrowthSpec::default()).virtual_rows(
-            rows,
-            z.row_h,
-            move |_: &State, r| row_key(r).into(),
-            move |s: &State, r| {
-                let mut line = row().w_full().h(z.row_h).px(theme::PAGE_PAD).pt(if r == 0 { 4.0 } else { 0.0 }).gap(gap).items_start();
-                for &k in s.manga.rows.iter().skip(r * per).take(per) {
-                    let e = &s.manga.entries[k];
-                    line = line.child(if v == ListView::Large { card_large(s, e) } else { card_dense(s, e, st) });
-                }
-                line
-            },
-        ),
+        col()
+            .key("grid")
+            .growth(GrowthSpec::default())
+            .virtual_rows(
+                rows,
+                z.row_h,
+                move |_: &State, r| row_key(r).into(),
+                move |s: &State, r| {
+                    // Only rows near the screen ask for covers (`art::Near`; one per grid view).
+                    let near = s.grid.near.near(r);
+                    let mut line = row().w_full().h(z.row_h).px(theme::PAGE_PAD).pt(if r == 0 { 4.0 } else { 0.0 }).gap(gap).items_start();
+                    for &k in s.manga.rows.iter().skip(r * per).take(per) {
+                        let e = &s.manga.entries[k];
+                        line = line.child(if v == ListView::Large { card_large(s, e, near) } else { card_dense(s, e, st, near) });
+                    }
+                    line
+                },
+            )
+            .on_visible_rows(|s: &mut State, r| s.grid.near.seen(r)),
     )
 }
 

@@ -4,7 +4,14 @@
 //! `WORKERS`, started only when there is a job, and gone once the queue is empty) read the disk
 //! cache or download the file (`kotora_core::covers`), decode it shrunk to the exact pixels it is
 //! drawn at, and hand it to the UI thread (`Covers::loaded`), which gives it to Rune's
-//! `ImageCache`. Decoded covers are kept within `MEMORY_BUDGET`, least recently drawn first out.
+//! `ImageCache`. Decoded covers are kept within `MEMORY_BUDGET`, least recently drawn first out,
+//! but a cover the current frame draws is never let go: the view calls [`Covers::begin_frame`]
+//! first, and every cover asked for after it (or landing before the next view) is held. Without
+//! that, a page drawing more covers than the budget holds (the Airing grid at 2x builds its rows
+//! two viewports either side of the screen) dropped covers it was drawing; they showed the tile,
+//! loaded again and pushed out others, in a loop (issue #2, the same bug Uzumaki had). Memory is
+//! then at most max(budget, the covers drawn). Grids also ask only for the rows near the screen
+//! ([`Near`]) and only [`Covers::peek`] the far ones.
 //! The view draws the generated tile under every cover, so a cover still loading, failed or
 //! missing shows the tile. Nothing runs at rest: no timers, no idle threads.
 //!
@@ -18,6 +25,7 @@
 //! view lays the palette's scrim over it.
 
 use std::cell::{Cell, RefCell};
+use std::ops::Range;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -28,10 +36,11 @@ use crate::model::{Handle, State};
 
 /// Download threads at most. Covers are small; this only keeps a screenful from queueing.
 const WORKERS: usize = 4;
-/// Bytes of decoded covers kept (Rune's mips add a third). A row cover at 2x is 68 x 96 px,
-/// about 35 KB: some 450 covers, more than a long list's screenfuls. An Airing card's cover at 2x
-/// is 256 x 362 px, about 0.5 MB, and the grid builds some 50 cards (the rows on screen and two
-/// more each way): 32 MB keeps them all, so scrolling the grid never drops a cover it still draws.
+/// Bytes of decoded covers kept beyond those the current frame draws (Rune's mips add a third).
+/// A row cover at 2x is 68 x 96 px, about 35 KB: some 450 covers, more than a long list's
+/// screenfuls. An Airing card's cover at 2x is 256 x 362 px, about 0.5 MB: some 65. Rune builds
+/// a grid's rows two viewports either side of the screen, which can be more than that; the rows
+/// near the screen ask for theirs ([`Near`]), and covers drawn are held whatever the budget.
 const MEMORY_BUDGET: usize = 32 << 20;
 
 /// A cover in memory: the media id, its size in pixels, and whether it is the blurred backdrop.
@@ -57,7 +66,11 @@ struct Inner {
     /// Image, last use, cost in bytes.
     images: HashMap<Key, (Image, u64, usize)>,
     tick: u64,
+    /// `tick` when the current frame's view began: covers used after it are held.
+    frame: u64,
     total: usize,
+    /// Covers decoded into memory this session (tests: a settled page loads none).
+    loads: u64,
     in_flight: HashSet<Key>,
     /// Media ids whose cover failed this session (not tried again until a restart).
     failed: HashSet<u32>,
@@ -115,6 +128,21 @@ impl Covers {
         if scale.is_finite() && scale > 0.0 {
             self.scale.set(scale.clamp(1.0, 3.0));
         }
+    }
+
+    /// The view, before it draws covers: a new frame. Covers asked for from here on are held.
+    pub fn begin_frame(&self) {
+        let mut inner = self.inner.borrow_mut();
+        inner.frame = inner.tick;
+    }
+
+    /// The cover of media `id` at `w` x `h` points if it is already in memory, without asking
+    /// for it or holding it: rows built far from the screen (see [`Near`]).
+    pub fn peek(&self, id: u32, url: Option<&str>, w: f32, h: f32) -> Option<Image> {
+        url.filter(|u| !u.is_empty())?;
+        let scale = self.scale.get();
+        let key = (id, (w * scale).ceil() as u32, (h * scale).ceil() as u32, false);
+        self.inner.borrow().images.get(&key).map(|e| e.0.clone())
     }
 
     /// The cover of media `id` at `w` x `h` points, if it is in memory (it may still be in
@@ -206,18 +234,27 @@ impl Covers {
         let inner = self.inner.borrow();
         (inner.images.len(), inner.total)
     }
+
+    /// Covers decoded into memory so far.
+    #[cfg(test)]
+    pub fn loads(&self) -> u64 {
+        self.inner.borrow().loads
+    }
 }
 
-/// Adds a cover, then lets the least recently drawn go until the total fits.
+/// Adds a cover, then lets the least recently drawn go until the total fits. Covers used since
+/// the current frame began are never let go: the total may pass the budget while they are drawn.
 fn put(inner: &mut Inner, key: Key, img: Image) {
     let cost = (key.1 * key.2 * 4) as usize * 4 / 3;
     inner.tick += 1;
+    inner.loads += 1;
     if let Some(old) = inner.images.insert(key, (img, inner.tick, cost)) {
         inner.total -= old.2;
     }
     inner.total += cost;
+    let frame = inner.frame;
     while inner.total > MEMORY_BUDGET && inner.images.len() > 1 {
-        let Some(oldest) = inner.images.iter().filter(|(k, _)| **k != key).min_by_key(|(_, e)| e.1).map(|(k, _)| *k) else { break };
+        let Some(oldest) = inner.images.iter().filter(|(k, e)| **k != key && e.1 <= frame).min_by_key(|(_, e)| e.1).map(|(k, _)| *k) else { break };
         if let Some(e) = inner.images.remove(&oldest) {
             inner.total -= e.2;
         }
@@ -261,6 +298,36 @@ fn spawn_worker(queue: Arc<Mutex<Queue>>, handle: Handle, online: bool, prune: b
     });
     if spawned.is_err() {
         queue.lock().unwrap_or_else(|e| e.into_inner()).workers -= 1;
+    }
+}
+
+/// Which rows of a virtual grid ask for their covers: the rows on screen and as many again on
+/// either side. Rune builds rows two viewports either side of the screen; the farther ones only
+/// [`Covers::peek`], so a tall window doesn't hold five screenfuls of covers. Before the grid's
+/// first layout every row is near.
+#[derive(Default)]
+pub struct Near(Cell<Option<(usize, usize)>>);
+
+impl Near {
+    /// Whether row `r` asks for its covers.
+    pub fn near(&self, r: usize) -> bool {
+        self.0.get().is_none_or(|(lo, hi)| (lo..hi).contains(&r))
+    }
+
+    /// The grid's `on_visible_rows`: the rows on screen. The near band is them and as many
+    /// again either side; it moves only once the screen comes within half a screen of its edge,
+    /// so scrolling commits the view every few rows, not every row. True when it moved (rows
+    /// that came near build again and ask for their covers).
+    pub fn seen(&self, visible: Range<usize>) -> bool {
+        let n = visible.len().max(1);
+        if let Some((lo, hi)) = self.0.get() {
+            let m = n.div_ceil(2);
+            if (lo == 0 || visible.start >= lo + m) && visible.end + m <= hi {
+                return false;
+            }
+        }
+        let near = (visible.start.saturating_sub(n), visible.end + n);
+        self.0.replace(Some(near)) != Some(near)
     }
 }
 
@@ -423,7 +490,9 @@ mod tests {
         let img = c.get(7, url, 34.0, 48.0).unwrap();
         assert_eq!(img.size(), Some([68, 96]), "34 x 48 pt at 2x");
         assert_eq!(c.usage(), (1, 68 * 96 * 4 * 4 / 3));
+        // A long list scrolled through: each frame draws a few covers.
         for id in 0..1000 {
+            c.begin_frame();
             c.get(id, url, 34.0, 48.0);
         }
         let (n, bytes) = c.usage();
@@ -472,5 +541,46 @@ mod tests {
         assert!(c.get(1, Some("https://cdn.example.invalid/1.jpg"), 34.0, 48.0).is_none());
         assert!(c.queue.lock().unwrap().jobs.is_empty());
         assert!(c.get(1, None, 34.0, 48.0).is_none());
+    }
+
+    /// Rows near the screen: all before the first layout, then the screen and as much again
+    /// either side; the band moves only near its edge.
+    #[test]
+    fn near_rows_follow_the_screen_with_some_slack() {
+        let n = Near::default();
+        assert!(n.near(500), "before the first layout every row is near");
+        assert!(n.seen(0..4));
+        assert!(n.near(0) && n.near(7) && !n.near(8));
+        assert!(!n.seen(1..5), "a row down: the band stays");
+        assert!(!n.seen(2..6));
+        assert!(n.seen(3..7), "half a screen from its edge: it moves");
+        assert!(n.near(0) && n.near(10) && !n.near(11) && !n.seen(3..7));
+        assert!(n.seen(40..44), "a jump");
+        assert!(n.near(36) && n.near(47) && !n.near(35) && !n.near(48));
+    }
+
+    /// Covers drawn this frame stay, past the budget; older ones go first, once one lands.
+    #[test]
+    fn covers_drawn_this_frame_are_never_let_go() {
+        let mut c = Covers::default();
+        c.attach(ImageCache::new(Arc::new(|| {})));
+        c.fake();
+        c.set_scale(2.0);
+        let url = Some("https://cdn.example.invalid/x.jpg");
+        // 128 x 181 pt at 2x is about 0.5 MB: 100 of them pass the 32 MB budget.
+        let frame = |c: &Covers, ids: std::ops::Range<u32>| {
+            c.begin_frame();
+            ids.filter(|&id| c.get(id, url, 128.0, 181.0).is_none()).count() == 0
+        };
+        assert!(frame(&c, 0..100));
+        assert_eq!(c.loads(), 100);
+        assert!(c.usage().1 > MEMORY_BUDGET, "held past the budget while drawn");
+        assert!(frame(&c, 0..100));
+        assert_eq!(c.loads(), 100, "drawing them again loads none");
+        // A page with fewer covers: the old ones go once new ones land.
+        assert!(frame(&c, 1000..1010));
+        assert!(c.usage().1 <= MEMORY_BUDGET);
+        assert!(c.peek(1005, url, 128.0, 181.0).is_some());
+        assert!(c.peek(0, url, 128.0, 181.0).is_none(), "the least recently drawn went");
     }
 }

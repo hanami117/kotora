@@ -16,9 +16,17 @@ use crate::ui::{TILES, cover, hex};
 /// A poster: the generated tile, with the real cover over it once it is in memory, at `w` x `h`
 /// points (kept at display size by `art.rs`).
 pub fn poster(s: &State, id: u32, title: &str, url: Option<&str>, w: f32, h: f32, r: f32) -> El {
+    poster_in(s, true, id, title, url, w, h, r)
+}
+
+/// [`poster`] in a grid row: `near` asks for the cover, a row far from the screen only draws
+/// one already in memory (`art::Near`).
+#[allow(clippy::too_many_arguments)]
+pub fn poster_in(s: &State, near: bool, id: u32, title: &str, url: Option<&str>, w: f32, h: f32, r: f32) -> El {
     let size = (w * 0.22).clamp(9.0, 40.0);
     let tile = cover(id, title, w, h, size).radius(r);
-    match s.covers.get(id, url, w, h) {
+    let img = if near { s.covers.get(id, url, w, h) } else { s.covers.peek(id, url, w, h) };
+    match img {
         Some(img) => tile.child(el().key("poster-img").absolute(0.0, 0.0).size(w, h).radius(r).pixels(img.pixels())),
         None => tile,
     }
@@ -69,6 +77,47 @@ pub fn bar(frac: f32, c: Color, h: f32, track: Color) -> El {
         .fill(track)
         .child(el().grow(frac.max(0.0001)).h_full().radius(h / 2.0).fill(c))
         .child(el().grow((1.0 - frac).max(0.0001)))
+}
+
+/// A list progress bar with the episodes aired, as Taiga draws it (issue #1; Taiga's
+/// `ListView::DrawProgressBar`, GPL-3.0-or-later, Eren Okka): the watched part in `c`, and the
+/// part aired but not watched in `c` faded, over the `track`. `aired` and `watched` come from
+/// `State::bar_of` (`kotora_core::airing::progress_ratios`).
+pub fn bar_aired(aired: f32, watched: f32, c: Color, h: f32, track: Color) -> El {
+    let w = watched.clamp(0.0, 1.0);
+    let a = aired.clamp(w, 1.0);
+    let inner = if a > 0.0 { w / a } else { 0.0 };
+    row()
+        .w_full()
+        .h(h)
+        .radius(h / 2.0)
+        .clip_rounded(h / 2.0)
+        .fill(track)
+        .child(
+            row()
+                .key("aired")
+                .grow(a.max(0.0001))
+                .h_full()
+                .radius(h / 2.0)
+                .fill(aired_color(c))
+                .child(el().key("watched").grow(inner.max(0.0001)).h_full().radius(h / 2.0).fill(c))
+                .child(el().grow((1.0 - inner).max(0.0001))),
+        )
+        .child(el().grow((1.0 - a).max(0.0001)))
+}
+
+/// The aired-not-watched part of a progress bar: the status colour, faded.
+pub fn aired_color(c: Color) -> Color {
+    c.alpha(0.4)
+}
+
+/// "8 of 12 aired", "~8 aired" (an estimate): a list row's note while a show airs.
+pub fn aired_text(a: kotora_core::airing::Aired, episodes: Option<u32>) -> String {
+    let n = if a.exact { a.count.to_string() } else { format!("~{}", a.count) };
+    match episodes.filter(|&t| t > 0) {
+        Some(t) => format!("{n} of {t} aired"),
+        None => format!("{n} aired"),
+    }
 }
 
 /// The dot before "PLAYING IN MPV": green while playing, grey while paused.

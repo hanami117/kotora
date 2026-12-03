@@ -333,7 +333,10 @@ fn wide_card(s: &State, e: &Entry) -> El {
                         .child(text(e.title.clone()).font(TextStyle::new(14.0, 600.0)).color(PAL.text).wrap().max_lines(2))
                         .child(text(sub).font(theme::LABEL_NUM).color(PAL.dim).truncate())
                         .child(spacer())
-                        .child(row().gap(8.0).center_y().child(col().grow(1.0).child(look::bar(e.fraction(), st, 4.0, PAL.text.alpha(0.16)))).child(play).child(plus)),
+                        .child(row().gap(8.0).center_y().child(col().grow(1.0).child({
+                            let (a, w, _) = s.bar_of(e);
+                            look::bar_aired(a, w, st, 4.0, PAL.text.alpha(0.16))
+                        })).child(play).child(plus)),
                 ),
         )
 }

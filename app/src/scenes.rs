@@ -607,6 +607,23 @@ pub const SCENES: &[Scene] = &[
     // Dropped holds nothing in the fake list: the empty state.
     ("list-dropped", |s| s.go(Page::List(Status::Dropped))),
     ("list-airing", |s| s.set_filter(Filter::Airing)),
+    // Episodes aired (issue #1, Taiga's two-part bar): estimated, exact (AniList), by the start
+    // date alone (Taiga's estimate), an unknown count, and finished shows (all aired).
+    ("list-aired", aired_scene),
+    ("list-aired-grid", |s| {
+        aired_scene(s);
+        fake_covers(s);
+        s.prefs.views.set(Status::Watching, ListView::Grid);
+    }),
+    ("list-aired-large", |s| {
+        aired_scene(s);
+        fake_covers(s);
+        s.prefs.views.set(Status::Watching, ListView::Large);
+    }),
+    ("details-aired", |s| {
+        aired_scene(s);
+        details(s, 1, true);
+    }),
     ("list-new-episode", |s| s.set_filter(Filter::NewEpisode)),
     // The network is down: the saved list shows, with the alert and the sidebar line.
     ("list-offline", |s| {
@@ -2144,6 +2161,34 @@ fn airing(s: &mut State, view: crate::airing::View) {
     s.airing_view(view);
 }
 
+/// The Watching page with airing data: Lanterns 5 watched of ~8 aired (timetable), Starfall
+/// 8 of 10 (AniList's next airing: 11), Slow Life 3 of 4, Mecha Bento 4 of ~9, Tidepool 8 of
+/// ~10 by its start date alone, Paper Crane 1 of ~5 with no episode count.
+fn aired_scene(s: &mut State) {
+    s.go(Page::List(Status::Watching));
+    let now = s.clock();
+    crate::model::airing_entry(s, 0, 8);
+    crate::model::airing_entry(s, 1, 9);
+    if let Some(e) = s.entries.iter_mut().find(|e| e.id == 1) {
+        e.next_airing = Some(kotora_core::airing::NextAiring { episode: 11, at: now + 2 * 86_400 });
+    }
+    crate::model::airing_entry(s, 3, 4);
+    crate::model::airing_entry(s, 6, 9);
+    if let Some(e) = s.entries.iter_mut().find(|e| e.id == 10) {
+        // Started 9 weeks and 3 days ago, Japan's date: Taiga's estimate says 10.
+        let day = (now + kotora_core::airing::JST).div_euclid(86_400) - 66;
+        let (y, m, d) = kotora_core::time::civil_from_days(day);
+        e.start_date = Some(format!("{y:04}-{m:02}-{d:02}"));
+    }
+    crate::model::airing_entry(s, 8, 5);
+    if let Some(e) = s.entries.iter_mut().find(|e| e.id == 8) {
+        e.episodes = None;
+        if let Some(t) = e.timetable.as_mut() {
+            t.episodes = None;
+        }
+    }
+}
+
 /// The Airing page on another season (quarter 0 winter … 3 fall), with the fake shows of it.
 fn airing_other(s: &mut State, quarter: u8, year: u16) {
     airing(s, crate::airing::View::Season);
@@ -3064,6 +3109,28 @@ mod tests {
         assert!(render("list-filter-online", (960.0, 600.0)).find("add").is_some(), "fits a small window");
         assert!(render("list-filter-online-searching", (1280.0, 800.0)).find("sr/note").is_some());
         assert!(render("list-filter-online-short", (1280.0, 800.0)).find("sr/note").is_some());
+    }
+
+    /// Issue #1: episodes aired, as Taiga counts them, on every source Kotora has, and the
+    /// list row says so while a show airs (finished shows: all aired, no note).
+    #[test]
+    fn the_list_shows_the_episodes_aired() {
+        let rt = render("list-aired", (1280.0, 800.0));
+        let s = &rt.state;
+        let aired = |id: u32| s.aired(s.entries.iter().find(|e| e.id == id).unwrap()).map(|a| (a.count, a.exact));
+        assert_eq!(aired(0), Some((8, false)), "timetable: an estimate");
+        assert_eq!(aired(1), Some((10, true)), "AniList's next airing is 11");
+        assert_eq!(aired(10), Some((10, false)), "start date alone: Taiga's weeks");
+        assert_eq!(aired(8), Some((5, false)), "no episode count");
+        assert_eq!(aired(4), Some((26, true)), "finished: all");
+        let e = s.entries.iter().find(|e| e.id == 8).unwrap();
+        let (a, w, _) = s.bar_of(e);
+        assert_eq!((a, w), (5.0 / 12.0, 1.0 / 12.0), "no count: Taiga's 12");
+        let notes: Vec<String> = rt.elements().into_iter().filter(|e| e.key.as_deref().is_some_and(|k| k.ends_with("aired-note"))).filter_map(|e| e.text).collect();
+        for want in ["~8 of 12 aired", "10 of 13 aired", "~10 of 12 aired", "~5 aired"] {
+            assert!(notes.iter().any(|n| n == want), "{want} in {notes:?}");
+        }
+        assert!(!notes.iter().any(|n| n.contains("26")), "a finished show has no note");
     }
 
     /// Airing: both views, the filters and the states find their parts, wide and narrow.
