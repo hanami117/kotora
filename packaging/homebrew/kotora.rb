@@ -14,8 +14,8 @@
 # update notice points to the package manager and its update check reports the channel "homebrew"
 # (core/src/update.rs).
 cask "kotora" do
-  version "0.5.2"
-  sha256 "39330a02c4b7a7c82053e1f4f3092e4b096facaf398a7eab20d40f3143234c64"
+  version "0.5.3"
+  sha256 "5d131e9f90944536a5b9ec07cc63aac69492e626f0f02a772cc86d8924fa54b9"
 
   url "https://github.com/hanami117/kotora/releases/download/v#{version}/Kotora-#{version}.dmg"
   name "Kotora"
