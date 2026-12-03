@@ -30,6 +30,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // macOS draws the traffic lights over the window's top-left (Rune's full-size content), so the
     // sidebar keeps a band clear for them. None in full screen; Linux draws its own frame.
     s.covers.set_scale(cx.env().scale);
+    // Covers asked for from here on are held while drawn (`art.rs`, issue #2).
+    s.covers.begin_frame();
     let chrome_top = if cfg!(target_os = "macos") && cx.titlebar_inset() > 0.0 { theme::TITLEBAR_BAND } else { 0.0 };
     // A window resize (the window's size changed since the last build) reflows the pages:
     // posters change rows, columns and the sidebar card change size. That lands at once, as in

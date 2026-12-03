@@ -16,9 +16,17 @@ use crate::ui::{TILES, cover, hex};
 /// A poster: the generated tile, with the real cover over it once it is in memory, at `w` x `h`
 /// points (kept at display size by `art.rs`).
 pub fn poster(s: &State, id: u32, title: &str, url: Option<&str>, w: f32, h: f32, r: f32) -> El {
+    poster_in(s, true, id, title, url, w, h, r)
+}
+
+/// [`poster`] in a grid row: `near` asks for the cover, a row far from the screen only draws
+/// one already in memory (`art::Near`).
+#[allow(clippy::too_many_arguments)]
+pub fn poster_in(s: &State, near: bool, id: u32, title: &str, url: Option<&str>, w: f32, h: f32, r: f32) -> El {
     let size = (w * 0.22).clamp(9.0, 40.0);
     let tile = cover(id, title, w, h, size).radius(r);
-    match s.covers.get(id, url, w, h) {
+    let img = if near { s.covers.get(id, url, w, h) } else { s.covers.peek(id, url, w, h) };
+    match img {
         Some(img) => tile.child(el().key("poster-img").absolute(0.0, 0.0).size(w, h).radius(r).pixels(img.pixels())),
         None => tile,
     }

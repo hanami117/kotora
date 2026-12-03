@@ -51,6 +51,8 @@ pub struct Grid {
     pub sel: Option<u32>,
     /// Cards per row at the last draw (the arrows need it; set by the view).
     pub(crate) per_row: Cell<usize>,
+    /// The rows near the screen: only they ask for covers (`art::Near`).
+    pub(crate) near: crate::art::Near,
 }
 
 /// Cards per row in `width` (the main area's), and the gap between them.
@@ -178,19 +180,24 @@ pub fn cards(s: &State, st: Status, width: f32) -> El {
     s.grid.per_row.set(per);
     let rows = s.rows.len().div_ceil(per);
     col().key(format!("grid-scroll/{}", st.slug())).scroll(ScrollSpec { stick_bottom: false }).grow(1.0).min_h(0.0).child(
-        col().key("grid").growth(GrowthSpec::default()).virtual_rows(
-            rows,
-            z.row_h,
-            move |_: &State, r| row_key(r).into(),
-            move |s: &State, r| {
-                let mut line = row().w_full().h(z.row_h).px(theme::PAGE_PAD).pt(if r == 0 { 4.0 } else { 0.0 }).gap(gap).items_start();
-                for &k in s.rows.iter().skip(r * per).take(per) {
-                    let e = &s.entries[k];
-                    line = line.child(if v == ListView::Large { card_large(s, e, st) } else { card_dense(s, e, st) });
-                }
-                line
-            },
-        ),
+        col()
+            .key("grid")
+            .growth(GrowthSpec::default())
+            .virtual_rows(
+                rows,
+                z.row_h,
+                move |_: &State, r| row_key(r).into(),
+                move |s: &State, r| {
+                    let near = s.grid.near.near(r);
+                    let mut line = row().w_full().h(z.row_h).px(theme::PAGE_PAD).pt(if r == 0 { 4.0 } else { 0.0 }).gap(gap).items_start();
+                    for &k in s.rows.iter().skip(r * per).take(per) {
+                        let e = &s.entries[k];
+                        line = line.child(if v == ListView::Large { card_large(s, e, near) } else { card_dense(s, e, st, near) });
+                    }
+                    line
+                },
+            )
+            .on_visible_rows(|s: &mut State, r| s.grid.near.seen(r)),
     )
 }
 
@@ -321,12 +328,12 @@ fn open(e: &Entry) -> impl Fn(&mut State, &mut Tx) + 'static {
 // ------------------------------------------------------------------------------------ cards
 
 /// Grid: the poster with its badges and a progress strip, title and "Ep x / y · score" under.
-fn card_dense(s: &State, e: &Entry, st: Status) -> El {
+fn card_dense(s: &State, e: &Entry, st: Status, near: bool) -> El {
     let e_id = e.id;
     let z = DENSE;
     let always = st == Status::Watching && has_next(s, e);
     let selected = s.grid.sel == Some(e.id);
-    let mut p = look::poster(s, e.id, &e.title, e.cover_url.as_deref(), z.w, z.poster_h, theme::R_MD)
+    let mut p = look::poster_in(s, near, e.id, &e.title, e.cover_url.as_deref(), z.w, z.poster_h, theme::R_MD)
         .clip_rounded(theme::R_MD)
         .child(badges(e))
         .child(el().pin(Some(0.0), None, Some(0.0), Some(0.0)).h(4.0).fill(PAL.bg.alpha(0.7)).child(el().w(z.w * e.fraction()).h_full().fill(status_color(e))))
@@ -356,11 +363,11 @@ fn card_dense(s: &State, e: &Entry, st: Status) -> El {
 }
 
 /// Large: a card with the poster, two lines of title, a progress bar, "Ep x / y", the score and +1.
-fn card_large(s: &State, e: &Entry, _st: Status) -> El {
+fn card_large(s: &State, e: &Entry, near: bool) -> El {
     let e_id = e.id;
     let z = LARGE;
     let selected = s.grid.sel == Some(e.id);
-    let p = look::poster(s, e.id, &e.title, e.cover_url.as_deref(), z.w, z.poster_h, 0.0).child(badges(e)).child(hover_layer(s, e, false));
+    let p = look::poster_in(s, near, e.id, &e.title, e.cover_url.as_deref(), z.w, z.poster_h, 0.0).child(badges(e)).child(hover_layer(s, e, false));
     let plus = if has_next(s, e) { crate::ui::plus_button(e.id) } else { el() };
     let c = col()
         .key(format!("card/{}", e.id))
