@@ -18,7 +18,8 @@
 //! tray or menu bar icon, no window. Linux and Windows add `--hidden` to the entry; macOS reads
 //! the setting at launch. Starting Kotora by hand always opens the window.
 //!
-//! The Linux and Windows entries run the binary that wrote them (`current_exe`); a second copy
+//! The Linux and Windows entries run the binary that wrote them (`current_exe`; on Linux the AppImage
+//! file when Kotora runs from one, since its binary is in a temporary mount); a second copy
 //! for tests (`KOTORA_TEST_INSTANCE`) has a scratch `XDG_CONFIG_HOME`. On macOS and Windows a
 //! test instance never touches the login item (`read` says unavailable). Nothing here runs
 //! headless.
@@ -134,7 +135,10 @@ fn set_entry(on: bool, hidden: bool) -> Result<(), String> {
     if !on {
         return remove(&path);
     }
-    let exe = std::env::current_exe().map_err(|e| format!("can't find Kotora's own path: {e}"))?;
+    let exe = match kotora_core::update::appimage_file() {
+        Some(file) => file,
+        None => std::env::current_exe().map_err(|e| format!("can't find Kotora's own path: {e}"))?,
+    };
     write(&path, &desktop_text(&exe, hidden))
 }
 
@@ -254,6 +258,12 @@ mod tests {
         assert!(t.contains("\nExec=/usr/bin/kotora --hidden\n"), "{t}");
         assert!(t.contains("\nIcon=io.github.hanami117.kotora\n"));
         assert!(desktop_text(Path::new("/usr/bin/kotora"), false).contains("\nExec=/usr/bin/kotora\n"));
+    }
+
+    #[test]
+    fn an_appimage_entry_runs_the_appimage_file() {
+        let t = desktop_text(Path::new("/opt/AppImages/Kotora-x86_64.AppImage"), true);
+        assert!(t.contains("\nExec=/opt/AppImages/Kotora-x86_64.AppImage --hidden\n"), "{t}");
     }
 
     #[test]

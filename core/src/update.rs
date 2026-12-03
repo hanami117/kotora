@@ -517,8 +517,16 @@ pub fn channel_of(install: Install, build: Option<&'static str>, mac: bool) -> &
 /// Running from an AppImage: its runtime sets `APPIMAGE` and `APPDIR`, and this binary is under
 /// `APPDIR` (a stray `APPIMAGE` inherited from another AppImage doesn't count).
 fn running_from_appimage() -> bool {
-    let (Some(_), Some(dir)) = (std::env::var_os("APPIMAGE"), std::env::var_os("APPDIR")) else { return false };
-    std::env::current_exe().is_ok_and(|e| e.starts_with(dir))
+    appimage_file().is_some()
+}
+
+/// The AppImage file this copy runs from (the runtime's `APPIMAGE`), when it runs from one (see
+/// `running_from_appimage`). Its binary lives in a temporary mount, so whatever must start
+/// Kotora again later (the autostart entry) runs this file instead.
+pub fn appimage_file() -> Option<PathBuf> {
+    let (Some(file), Some(dir)) = (std::env::var_os("APPIMAGE"), std::env::var_os("APPDIR")) else { return None };
+    let file = PathBuf::from(file);
+    (file.is_absolute() && std::env::current_exe().is_ok_and(|e| e.starts_with(dir))).then_some(file)
 }
 
 /// This copy's install kind.
