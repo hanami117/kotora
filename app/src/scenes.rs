@@ -1213,6 +1213,25 @@ pub const SCENES: &[Scene] = &[
         airing(s, crate::airing::View::Week);
         crate::airing::fake_schedule(s);
     }),
+    // Earlier days (issue #6): last week, with the list's episodes watched or not, and the
+    // days from yesterday (Today is the second day).
+    ("airing-week-past", |s| {
+        airing(s, crate::airing::View::Week);
+        s.airing_days_go(-7);
+        crate::airing::fake_schedule(s);
+    }),
+    ("airing-week-yesterday", |s| {
+        airing(s, crate::airing::View::Week);
+        s.airing_days_go(-1);
+        crate::airing::fake_schedule(s);
+    }),
+    ("airing-week-past-12h", |s| {
+        s.prefs.time_format = kotora_core::config::TimeFormat::H12;
+        crate::clockfmt::apply(s.prefs.time_format);
+        airing(s, crate::airing::View::Week);
+        s.airing_days_go(-7);
+        crate::airing::fake_schedule(s);
+    }),
     // The 12-hour clock (issue #5): the times, Today's countdowns and the season cards.
     ("airing-week-12h", |s| {
         s.prefs.time_format = kotora_core::config::TimeFormat::H12;
@@ -3222,6 +3241,14 @@ mod tests {
             }
             assert!(rt.find("airing/add/0").is_none(), "on the list: its status, no add");
         }
+        // Other days (issue #6): the arrows, the range and Today; Today's dot on the second day.
+        let rt = render("airing-week-yesterday", (1280.0, 800.0));
+        for key in ["airing/days", "airing/days/prev", "airing/days/next", "airing/days/prev-week", "airing/days/next-week", "airing/days/label", "airing/days/today", "airing/today"] {
+            assert!(rt.find(key).is_some(), "{key}");
+        }
+        assert!(render("airing-week", (1280.0, 800.0)).find("airing/days/today").is_none(), "already today");
+        assert!(render("airing-week-past", (1280.0, 800.0)).find("airing/today").is_none(), "last week has no today");
+        assert!(render("airing-season", (1280.0, 800.0)).find("airing/days").is_none(), "the season grid has no days");
         assert!(render("airing-loading", (1280.0, 800.0)).find("airing/loading").is_some());
         assert!(render("airing-empty", (1280.0, 800.0)).find("airing/empty").is_some());
         let rt = render("airing-error", (1280.0, 800.0));

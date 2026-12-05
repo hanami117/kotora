@@ -18,6 +18,12 @@ All notable changes to Kotora. Versions follow [semantic versioning](https://sem
   Linux, System Settings on macOS, the time format on Windows) and is 24-hour when they say nothing. Every time
   shown follows at once: the Airing page and its cards, Home, "hasn't aired yet (expected …)", "Last checked" and
   `kot airing` / `kot`.
+- **Earlier and later days on Airing** ([#6](https://github.com/hanami117/kotora/issues/6)): the week view (now
+  called **Week**) steps back and on: ‹ › a day, « » a week, **Today** to come back, up to four weeks back and two
+  ahead. Keys: Left and Right a day, Shift with them a week, T today (`[` and `]` still change the season). A day
+  gone by lists what aired, and for the shows on your list whether you watched that episode ("watched" or "not
+  watched"). The days come from AniList's schedule, saved for a few weeks, so going back costs a request only the
+  first time.
 
 ### Packaging
 - **Linux AppImage:** `Kotora-<version>-x86_64.AppImage` (and `Kotora-x86_64.AppImage`, the same file under a

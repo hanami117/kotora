@@ -199,6 +199,11 @@ pub fn on_key(s: &mut State, k: &rune::KeyEvent, tx: &mut Tx) -> bool {
     if (k.key == rune::Key::ContextMenu || (k.key == rune::Key::Function(10) && k.mods.shift)) && s.ctx_key() {
         return true;
     }
+    // Airing's week: Left and Right step a day, with Shift a week, T is today.
+    if s.has_list() && s.airing_day_key(k) {
+        tx.instant();
+        return true;
+    }
     // Airing: `[` and `]` (also Cmd+Left and Right) step to the previous and next season.
     if s.page == Page::Airing
         && s.has_list()

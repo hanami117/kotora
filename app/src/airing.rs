@@ -18,6 +18,9 @@
 //!   services (public data, by `idMal` on MyAnimeList). Saved by UTC day; a worker asks for the
 //!   days missing or old when the page opens. Where the schedule has no copy (offline, headless,
 //!   before the first answer) the season lists' timetables fill in.
+//! - **Other days** (This week, issue #6): ‹ › step a day, « » a week, Today comes back; Left and
+//!   Right, Shift with them, and T do the same. [`BACK_DAYS`] back and [`AHEAD_DAYS`] ahead. A
+//!   day gone by says, for the list's shows, whether the episode was watched.
 //! - **Derived once** ([`State::airing_rebuild`]): the week's slots per day with their texts, the
 //!   grid's order after the filters, and the cards' lines. The view only reads them. While the page
 //!   is on screen, `poll` rebuilds once a minute (the countdowns); nothing ticks elsewhere.
@@ -44,6 +47,11 @@ pub const PAGES: u32 = 4;
 /// one's list) and this many before.
 pub const AHEAD: i32 = 1;
 pub const BEHIND: i32 = 8;
+
+/// The week view goes this many days back from today, and this many ahead (the schedule keeps
+/// a little more: `schedule::KEEP_BACK`, `KEEP_AHEAD`).
+pub const BACK_DAYS: i32 = 28;
+pub const AHEAD_DAYS: i32 = 14;
 
 /// A grid card: cover and the text under it.
 pub const CARD_W: f32 = 128.0;
@@ -158,6 +166,8 @@ pub struct Slot {
     pub mine: bool,
     /// "in 2 d 4 h" (on the list, still to come), "aired", or empty.
     pub note: String,
+    /// Aired, and on the list: whether the episode is watched (the list's progress).
+    pub watched: Option<bool>,
     /// Watching or On hold: "~3 to watch", "Caught up" ([`ToWatch::label`]).
     pub to_watch: Option<String>,
 }
@@ -242,7 +252,7 @@ pub struct Airing {
     /// Counts the schedule asks: an answer for an older one is dropped.
     pub sched_generation: Arc<AtomicU64>,
     // ---- derived by `airing_rebuild`
-    /// The next 7 days from today (0 = today), local.
+    /// The 7 days shown (0 = the first, `offset` days from today), local.
     pub days: [Vec<Slot>; 7],
     /// Shows with no timetable (no slot time or start date), filtered.
     pub untimed: Vec<(usize, String)>,
@@ -252,7 +262,9 @@ pub struct Airing {
     pub near: crate::art::Near,
     /// Shows of the schedule the season lists don't have (long-running ones, the less followed).
     pub extra: Vec<SeasonAnime>,
-    /// Local midnight that starts today (the first of the 7 days).
+    /// The first day shown, in days from today (This week: 0; back -1, -2, …).
+    pub offset: i32,
+    /// Local midnight that starts the first of the 7 days shown.
     pub day0: i64,
     /// Local midnight that ends the 7 days.
     pub day_end: i64,
@@ -361,6 +373,11 @@ impl Airing {
         self.clock(t).day - self.clock(now).day
     }
 
+    /// Which of the 7 days shown `t` falls on (0 the first), if any.
+    fn day_shown(&self, t: i64, now: i64) -> Option<usize> {
+        usize::try_from(self.day_from_today(t, now) - i64::from(self.offset)).ok().filter(|k| *k < 7)
+    }
+
     /// When `t` is, in this zone, as the Airing page words days: "Today 18:30", "Tomorrow
     /// 01:00", else the weekday ("Thu 23:00"). For times within the next week.
     pub(crate) fn when(&self, t: i64, now: i64) -> String {
@@ -383,6 +400,10 @@ impl State {
         // Coming from another page: this season. The sidebar item on the page keeps the season.
         if self.page != Page::Airing && self.airing.browse.take().is_some() {
             self.airing.cancel();
+        }
+        // Coming from another page: today again.
+        if self.page != Page::Airing {
+            self.airing.offset = 0;
         }
         self.go(Page::Airing);
         self.airing_rebuild();
@@ -443,6 +464,24 @@ impl State {
     pub fn airing_step(&mut self, by: i32) -> bool {
         let to = self.viewed_season().shift(by);
         self.airing_goto(to)
+    }
+
+    /// The week view's days: `by` days on (‹ › a day, « » a week), within [`BACK_DAYS`] and
+    /// [`AHEAD_DAYS`]. Returns whether the days changed.
+    pub fn airing_days_step(&mut self, by: i32) -> bool {
+        self.airing_days_go(self.airing.offset + by)
+    }
+
+    /// The week view from `offset` days from today (0: Today). Asks for the schedule of the days.
+    pub fn airing_days_go(&mut self, offset: i32) -> bool {
+        let offset = offset.clamp(-BACK_DAYS, AHEAD_DAYS);
+        if offset == self.airing.offset {
+            return false;
+        }
+        self.airing.offset = offset;
+        self.airing_rebuild();
+        self.airing_sched_fetch(false);
+        true
     }
 
     /// The Refresh button: asks MyAnimeList again for the season shown.
@@ -671,8 +710,9 @@ impl State {
         let a = &mut self.airing;
         a.minute = now.div_euclid(60);
         let today = a.clock(now);
-        a.day0 = a.midnight(today.day);
-        a.day_end = a.midnight(today.day + 7);
+        let first = today.day + i64::from(a.offset);
+        a.day0 = a.midnight(first);
+        a.day_end = a.midnight(first + 7);
         a.today = today.weekday;
         let (day0, day_end) = (a.day0, a.day_end);
         for d in &mut a.days {
@@ -715,16 +755,9 @@ impl State {
                 Some(t) => {
                     if let Some((ep, at)) = t.slot_in(day0, day_end).filter(|(_, at)| !(known && sched_has(*at))) {
                         let c = a.clock(at);
-                        let note = if at <= now {
-                            "aired".to_string()
-                        } else if entry.is_some() {
-                            format!("in {}", airing::countdown(at - now))
-                        } else {
-                            String::new()
-                        };
-                        let k = a.day_from_today(at, now) as usize;
-                        if let Some(day) = a.days.get_mut(k) {
-                            day.push(Slot { show: i, episode: ep, at, time: c.time(), mine: entry.is_some(), note, to_watch: behind.get(&show.id).map(|w| w.label()) });
+                        let (note, watched) = slot_note(at, now, ep, entry);
+                        if let Some(day) = a.day_shown(at, now).and_then(|k| a.days.get_mut(k)) {
+                            day.push(Slot { show: i, episode: ep, at, time: c.time(), mine: entry.is_some(), note, watched, to_watch: behind.get(&show.id).map(|w| w.label()) });
                         }
                     }
                 }
@@ -791,16 +824,9 @@ impl State {
                 }
                 kinds[usize::from(entry.is_some())][0] = true;
                 let at = x.at;
-                let note = if at <= now {
-                    "aired".to_string()
-                } else if entry.is_some() {
-                    format!("in {}", airing::countdown(at - now))
-                } else {
-                    String::new()
-                };
-                let k = a.day_from_today(at, now) as usize;
-                let slot = Slot { show: i, episode: x.episode, at, time: a.clock(at).time(), mine: entry.is_some(), note, to_watch: behind.get(&id).map(|w| w.label()) };
-                if let Some(day) = a.days.get_mut(k) {
+                let (note, watched) = slot_note(at, now, x.episode, entry);
+                let slot = Slot { show: i, episode: x.episode, at, time: a.clock(at).time(), mine: entry.is_some(), note, watched, to_watch: behind.get(&id).map(|w| w.label()) };
+                if let Some(day) = a.day_shown(at, now).and_then(|k| a.days.get_mut(k)) {
                     day.push(slot);
                 }
             }
@@ -961,6 +987,19 @@ impl State {
             })
             .collect();
         kotora_ctl::Dashboard { now_unix: now, now: self.ctl_now(), rows, queue: self.queue, synced_at: self.synced_at, offline: self.offline }
+    }
+}
+
+/// A week line's note and watched mark: still to come, "in 2 d 4 h" on the list (else nothing);
+/// aired, "watched" or "not watched" by the list's progress, else "aired".
+fn slot_note(at: i64, now: i64, episode: u32, entry: Option<(Status, u32)>) -> (String, Option<bool>) {
+    match entry {
+        _ if at > now => (entry.map_or_else(String::new, |_| format!("in {}", airing::countdown(at - now))), None),
+        Some((_, progress)) => {
+            let seen = episode <= progress;
+            ((if seen { "watched" } else { "not watched" }).to_string(), Some(seen))
+        }
+        None => ("aired".to_string(), None),
     }
 }
 
@@ -1189,7 +1228,7 @@ pub fn page(s: &State, width: f32) -> El {
     page = page.child(filters(s));
     match a.view {
         _ if a.browse.is_some() => page.child(grid(s, width)),
-        View::Week => page.child(week(s)),
+        View::Week => page.child(day_nav(s)).child(week(s)),
         View::Season => page.child(grid(s, width)),
     }
 }
@@ -1391,7 +1430,7 @@ pub(crate) fn season_menu(s: &State) -> El {
 
 fn views(v: View) -> El {
     let mut r = row().key("airing/views").gap(2.0).padding(2.0).radius(theme::R_SM).fill(PAL.field).border(1.0, PAL.border);
-    for (view, label) in [(View::Week, "This week"), (View::Season, "This season")] {
+    for (view, label) in [(View::Week, "Week"), (View::Season, "This season")] {
         let on = v == view;
         let c = el()
             .key(format!("airing/view/{}", if view == View::Week { "week" } else { "season" }))
@@ -1482,6 +1521,95 @@ fn empty(failed: bool, svc: &str) -> El {
 
 // ------------------------------------------------------------------------------- this week
 
+/// What a key does to the week view's days: Left and Right a day, with Shift a week, T today.
+/// Cmd or Alt with the arrows stay the season's ([`step_key`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DayKey {
+    By(i32),
+    Today,
+}
+
+pub fn day_key(k: &rune::KeyEvent) -> Option<DayKey> {
+    if k.mods.cmd || k.mods.ctrl || k.mods.alt {
+        return None;
+    }
+    let n = if k.mods.shift { 7 } else { 1 };
+    match &k.key {
+        rune::Key::Left => Some(DayKey::By(-n)),
+        rune::Key::Right => Some(DayKey::By(n)),
+        rune::Key::Text(t) if t.eq_ignore_ascii_case("t") => Some(DayKey::Today),
+        _ => None,
+    }
+}
+
+impl State {
+    /// A key on the Airing page's week view: whether it was the days'.
+    pub fn airing_day_key(&mut self, k: &rune::KeyEvent) -> bool {
+        if self.page != Page::Airing || self.airing.view != View::Week || self.airing.browse.is_some() || self.airing.menu {
+            return false;
+        }
+        match day_key(k) {
+            Some(DayKey::By(n)) => {
+                self.airing_days_step(n);
+                true
+            }
+            Some(DayKey::Today) => {
+                self.airing_days_go(0);
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+/// "Jan 8 – Jan 14": the days shown.
+fn days_label(a: &Airing) -> String {
+    let date = |t: i64| {
+        let c = a.clock(t);
+        format!("{} {}", MONTHS[(c.month as usize).clamp(1, 12) - 1], c.date)
+    };
+    format!("{} \u{2013} {}", date(a.day0 + 3600), date(a.day_end - 3600))
+}
+
+/// « ‹ "Jan 8 – Jan 14" › » and Today, over the week.
+fn day_nav(s: &State) -> El {
+    let a = &s.airing;
+    let arrow = |key: &str, label: &str, icon: &'static rune::Icon, by: i32| {
+        let on = (-BACK_DAYS..=AHEAD_DAYS).contains(&(a.offset + by));
+        el().key(key.to_string())
+            .role("button")
+            .label(label.to_string())
+            .focusable(on)
+            .size(28.0, 28.0)
+            .radius(theme::R_SM)
+            .center()
+            .hover(PAL.hover())
+            .press(PAL.press())
+            .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+                tx.instant();
+                s.airing_days_step(by);
+            })
+            .child(rune::icon(icon, 16.0).color(if on { PAL.dim } else { PAL.faint.alpha(0.4) }))
+    };
+    let mut r = row()
+        .key("airing/days")
+        .px(theme::PAGE_PAD - 6.0)
+        .pb(6.0)
+        .gap(2.0)
+        .center_y()
+        .child(arrow("airing/days/prev-week", "Previous week (Shift+Left)", &crate::icons::LEFT2, -7))
+        .child(arrow("airing/days/prev", "Previous day (Left)", &crate::icons::LEFT, -1))
+        .child(text(days_label(a)).key("airing/days/label").font(theme::LABEL_BTN).color(PAL.text).px(6.0))
+        .child(arrow("airing/days/next", "Next day (Right)", &crate::icons::RIGHT, 1))
+        .child(arrow("airing/days/next-week", "Next week (Shift+Right)", &crate::icons::RIGHT2, 7));
+    if a.offset != 0 {
+        r = r.child(el().w(6.0)).child(button("airing/days/today", "Today", false, Some(|s: &mut State| {
+            s.airing_days_go(0);
+        })));
+    }
+    r
+}
+
 fn week(s: &State) -> El {
     let n = s.airing.week.len();
     if s.airing.days.iter().all(Vec::is_empty) && s.airing.untimed.is_empty() {
@@ -1492,7 +1620,7 @@ fn week(s: &State) -> El {
             .center()
             .gap(4.0)
             .pb(60.0)
-            .child(text("Nothing airs this week with these filters").font(theme::SECTION).color(PAL.text))
+            .child(text(if s.airing.offset < -6 { "Nothing aired on these days with these filters" } else { "Nothing airs on these days with these filters" }).font(theme::SECTION).color(PAL.text))
             .child(text("Try Everything, or All types.").font(theme::LABEL).color(PAL.dim));
     }
     col().key("airing/week-scroll").scroll(ScrollSpec { stick_bottom: false }).grow(1.0).min_h(0.0).child(
@@ -1538,13 +1666,16 @@ fn head_line(label: String, today: bool, end: Option<String>) -> El {
     r
 }
 
-/// Day `d` of the 7 (0 today): "Today · Friday Jan 15", "Tomorrow · …", "Sunday Jan 17".
+/// Day `d` of the 7 shown: "Today · Friday Jan 15", "Yesterday · …", "Tomorrow · …", "Sunday
+/// Jan 17".
 fn day_head(s: &State, d: u8) -> El {
     let a = &s.airing;
     let c = a.clock(a.day0 + i64::from(d) * 86_400 + 12 * 3600);
     let name = format!("{} {} {}", DAY_LONG[usize::from(c.weekday)], MONTHS[(c.month - 1) as usize % 12], c.date);
-    let today = d == 0;
-    let label = match d {
+    let rel = a.offset + i32::from(d);
+    let today = rel == 0;
+    let label = match rel {
+        -1 => format!("Yesterday \u{b7} {name}"),
         0 => format!("Today \u{b7} {name}"),
         1 => format!("Tomorrow \u{b7} {name}"),
         _ => name,
@@ -1588,9 +1719,16 @@ fn slot_row(s: &State, sl: &Slot) -> El {
     if !kind.is_empty() {
         info = info.child(tag_tinted(kind, PAL.dim, PAL.raised));
     }
-    if !sl.note.is_empty() {
-        let c = if sl.note == "aired" { PAL.faint } else { PAL.accent_hi };
-        info = info.child(text(sl.note.clone()).key("note").font(theme::LABEL_NUM).color(c));
+    match sl.watched {
+        Some(true) => {
+            let c = PAL.status(Status::Watching);
+            info = info.child(row().key("note").gap(3.0).center_y().child(rune::icon(&crate::icons::CHECK, 12.0).color(c)).child(text(sl.note.clone()).font(theme::LABEL_NUM).color(c)));
+        }
+        _ if !sl.note.is_empty() => {
+            let c = if sl.note == "aired" { PAL.faint } else { PAL.accent_hi };
+            info = info.child(text(sl.note.clone()).key("note").font(theme::LABEL_NUM).color(c));
+        }
+        _ => {}
     }
     if let Some(w) = &sl.to_watch {
         let c = if w.contains("to watch") { PAL.text } else { PAL.faint };
@@ -2360,6 +2498,81 @@ mod tests {
         assert!(s.airing_sched_answer(range, l));
         let l = schedule::Loaded { items: vec![airs(9_930, 1, FAKE, "tv")], covered: vec![FAKE.div_euclid(86_400)], stale: vec![] };
         assert!(!s.airing_sched_answer(range, l), "the same again: no redraw");
+    }
+
+    /// Issue #6: the days step back and on, a day or a week at a time, within the range; past
+    /// days say whether the list's episodes were watched.
+    #[test]
+    fn the_week_view_goes_back_and_on_by_days() {
+        let mut s = page();
+        let today = s.airing.day0;
+        assert!(s.airing_days_step(-7));
+        let a = &s.airing;
+        assert_eq!((a.offset, a.day0, a.day_end), (-7, today - WEEK, today));
+        assert_eq!(days_label(a), "Jan 8 \u{2013} Jan 14");
+        assert_eq!(a.sched_range, Some((today - WEEK, today)), "the schedule of those days is asked for");
+        // Last Friday's slots: Mecha Bento ep 4 (progress 4) watched; Lanterns ep 6 on Saturday
+        // (progress 5) not.
+        crate::airing::fake_schedule(&mut s);
+        let a = &s.airing;
+        let find = |d: usize, id: u32| a.days[d].iter().find(|x| a.show_at(x.show).id == id).unwrap();
+        let m = find(0, 6);
+        assert_eq!((m.episode, m.note.as_str(), m.watched), (4, "watched", Some(true)));
+        let l = find(1, 0);
+        assert_eq!((l.episode, l.note.as_str(), l.watched), (6, "not watched", Some(false)));
+        let other = a.days[0].iter().find(|x| !x.mine).unwrap();
+        assert_eq!((other.note.as_str(), other.watched), ("aired", None));
+        // A day on, a week on: back to today, and the range has ends.
+        assert!(s.airing_days_step(1));
+        assert_eq!(s.airing.offset, -6);
+        assert!(s.airing_days_go(0));
+        assert_eq!(s.airing.day0, today);
+        assert!(!s.airing_days_go(0), "already today");
+        s.airing_days_go(-100);
+        assert_eq!(s.airing.offset, -BACK_DAYS);
+        assert!(!s.airing_days_step(-1));
+        s.airing_days_go(100);
+        assert_eq!(s.airing.offset, AHEAD_DAYS);
+        // Coming back from another page: today again.
+        s.go(Page::Settings);
+        s.open_airing();
+        assert_eq!(s.airing.offset, 0);
+    }
+
+    #[test]
+    fn keys_step_the_days_on_the_week_view() {
+        let key = |k: rune::Key, mods: rune::Mods| rune::KeyEvent { key: k, mods };
+        let none = rune::Mods::default();
+        let shift = rune::Mods { shift: true, ..none };
+        assert_eq!(day_key(&key(rune::Key::Left, none)), Some(DayKey::By(-1)));
+        assert_eq!(day_key(&key(rune::Key::Right, shift)), Some(DayKey::By(7)));
+        assert_eq!(day_key(&key(rune::Key::Text("T".into()), shift)), Some(DayKey::Today));
+        assert_eq!(day_key(&key(rune::Key::Left, rune::Mods { alt: true, ..none })), None, "the season's");
+        let mut s = page();
+        let mut tx = rune::Tx::default();
+        assert!(crate::ui::on_key(&mut s, &key(rune::Key::Left, none), &mut tx));
+        assert!(crate::ui::on_key(&mut s, &key(rune::Key::Left, shift), &mut tx));
+        assert_eq!(s.airing.offset, -8);
+        assert!(crate::ui::on_key(&mut s, &key(rune::Key::Text("t".into()), none), &mut tx));
+        assert_eq!(s.airing.offset, 0);
+        // `[` still steps the season; the season grid has no days.
+        assert!(crate::ui::on_key(&mut s, &key(rune::Key::Text("[".into()), none), &mut tx));
+        assert_eq!(label(&s), "Fall 2026");
+        s.airing_goto(s.current_season());
+        s.airing_view(View::Season);
+        assert!(!s.airing_day_key(&key(rune::Key::Left, none)));
+        assert_eq!(s.airing.offset, 0);
+    }
+
+    /// The week view from yesterday: Today is the second day.
+    #[test]
+    fn yesterday_is_the_first_day_back() {
+        let mut s = page();
+        s.airing_days_go(-1);
+        crate::airing::fake_schedule(&mut s);
+        assert_eq!(s.airing.offset, -1);
+        assert!(s.airing.days[1].iter().any(|x| x.time == "15:00" && x.note == "in 6 h"), "today, second");
+        assert!(s.airing.days[0].iter().all(|x| x.at <= s.clock()), "yesterday: all aired");
     }
 
     #[test]

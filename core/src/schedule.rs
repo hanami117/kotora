@@ -28,7 +28,7 @@ pub const FRESH: i64 = 3 * 3600;
 pub const SETTLED_FRESH: i64 = 14 * DAY;
 /// Days kept before today and after it (UTC days), and the oldest copy kept.
 pub const KEEP_BACK: i64 = 35;
-pub const KEEP_AHEAD: i64 = 21;
+pub const KEEP_AHEAD: i64 = 23;
 pub const MAX_AGE: i64 = 30 * DAY;
 /// Pages of 50 asked for at most in one refresh (a week has about 200 episodes).
 pub const MAX_PAGES: u32 = 12;

@@ -21,6 +21,8 @@ line_icon!(SLIDERS, "sliders", r#"<path d="M4 7h10M18 7h2M4 17h2M10 17h10" fill=
 line_icon!(LOCK, "lock", r#"<rect x="5" y="10.5" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>"#);
 line_icon!(LEFT, "left", r#"<path d="M14.5 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>"#);
 line_icon!(RIGHT, "right", r#"<path d="M9.5 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>"#);
+line_icon!(LEFT2, "left2", r#"<path d="M12.5 6l-6 6 6 6M18 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>"#);
+line_icon!(RIGHT2, "right2", r#"<path d="M11.5 6l6 6-6 6M6 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>"#);
 line_icon!(CHECK, "check", r#"<path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>"#);
 line_icon!(ALERT, "alert", r#"<path d="M12 4l9 16H3z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M12 10v4.5M12 17.4v.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>"#);
 line_icon!(FILE, "file", r#"<path d="M6 3.5h8l4 4V20.5H6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M14 3.5v4h4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>"#);
