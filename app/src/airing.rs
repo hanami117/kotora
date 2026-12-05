@@ -13,15 +13,21 @@
 //!   worker pattern, one season (at most [`PAGES`] requests), from the saved copy when it is still
 //!   good ([`Season::is_fresh`]: a day's half for the near seasons, two weeks for older ones). A
 //!   newer pick stops an older worker between two requests ([`Airing::generation`]).
+//! - **The days** come from AniList's airing schedule ([`kotora_core::schedule`]): every episode
+//!   of the days shown at its exact time, those that aired earlier today included, for both
+//!   services (public data, by `idMal` on MyAnimeList). Saved by UTC day; a worker asks for the
+//!   days missing or old when the page opens. Where the schedule has no copy (offline, headless,
+//!   before the first answer) the season lists' timetables fill in.
 //! - **Derived once** ([`State::airing_rebuild`]): the week's slots per day with their texts, the
 //!   grid's order after the filters, and the cards' lines. The view only reads them. While the page
 //!   is on screen, `poll` rebuilds once a minute (the countdowns); nothing ticks elsewhere.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use kotora_core::airing::{self, DAY_SHORT, Season, SeasonAnime, Timetable, WEEK};
+use kotora_core::schedule::{self, Airs};
 use kotora_core::service::ServiceError;
 use kotora_core::store::Store;
 use kotora_core::time::{Clock, now_unix};
@@ -141,7 +147,7 @@ impl Order {
 /// One episode in the week view.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Slot {
-    /// Index into `Airing::shows`.
+    /// A show: index into `Airing::shows`, then on into `Airing::extra` ([`Airing::show_at`]).
     pub show: usize,
     pub episode: u32,
     /// Unix seconds (exact or estimated: [`Airing::times`]).
@@ -225,6 +231,16 @@ pub struct Airing {
     pub generation: Arc<AtomicU64>,
     /// Scenes and tests: a fixed UTC offset instead of the system's zone.
     pub tz: Option<i64>,
+    /// Tests: a zone with rules (summer time) instead of the system's; before `tz`.
+    pub tz_rule: Option<fn(i64) -> i64>,
+    /// AniList's schedule of the days shown, soonest first ([`kotora_core::schedule`]).
+    pub sched: Vec<Airs>,
+    /// The UTC days the schedule has a copy of: there it replaces the timetables.
+    pub sched_days: HashSet<i64>,
+    /// The range `sched` is for (the days shown when it was asked).
+    pub sched_range: Option<(i64, i64)>,
+    /// Counts the schedule asks: an answer for an older one is dropped.
+    pub sched_generation: Arc<AtomicU64>,
     // ---- derived by `airing_rebuild`
     /// The next 7 days from today (0 = today), local.
     pub days: [Vec<Slot>; 7],
@@ -234,8 +250,12 @@ pub struct Airing {
     pub cards: Vec<Card>,
     /// The season grid's rows near the screen: only they ask for covers (`art::Near`).
     pub near: crate::art::Near,
+    /// Shows of the schedule the season lists don't have (long-running ones, the less followed).
+    pub extra: Vec<SeasonAnime>,
     /// Local midnight that starts today (the first of the 7 days).
     pub day0: i64,
+    /// Local midnight that ends the 7 days.
+    pub day_end: i64,
     /// Today's weekday, Monday 0 … Sunday 6.
     pub today: u8,
     /// The minute the texts were made for (`poll` rebuilds when it changes).
@@ -309,10 +329,31 @@ impl Airing {
     }
 
     pub(crate) fn clock(&self, t: i64) -> Clock {
-        match self.tz {
-            Some(o) => Clock::at(t, o),
-            None => Clock::local(t),
+        match (self.tz_rule, self.tz) {
+            (Some(rule), _) => Clock::at(t, rule(t)),
+            (None, Some(o)) => Clock::at(t, o),
+            (None, None) => Clock::local(t),
         }
+    }
+
+    /// Unix seconds of the midnight that starts local day `day` (a day number in this zone).
+    /// Summer time changes at night, never at midnight here, so two looks settle it.
+    pub(crate) fn midnight(&self, day: i64) -> i64 {
+        let mut t = day * 86_400;
+        for _ in 0..2 {
+            t = day * 86_400 - self.clock(t).offset;
+        }
+        t
+    }
+
+    /// Show `i` of a [`Slot`]: the season lists' first, then the schedule's own.
+    pub fn show_at(&self, i: usize) -> &SeasonAnime {
+        self.shows.get(i).unwrap_or_else(|| &self.extra[i - self.shows.len()])
+    }
+
+    /// A show of the page by id: the one shown (season or browsed), else the schedule's own.
+    pub fn find(&self, id: u32) -> Option<&SeasonAnime> {
+        self.shown().iter().chain(self.extra.iter()).find(|a| a.id == id)
     }
 
     /// The day number (in this zone) of `t`, counted from today: 0 today, 1 tomorrow, …
@@ -349,6 +390,7 @@ impl State {
             self.airing_browse_fetch(false);
         } else {
             self.airing_fetch(false);
+            self.airing_sched_fetch(false);
         }
     }
 
@@ -409,7 +451,63 @@ impl State {
             self.airing_browse_fetch(true);
         } else {
             self.airing_fetch(true);
+            self.airing_sched_fetch(true);
         }
+    }
+
+    /// Asks a worker for AniList's schedule of the days shown: the saved days at once, then the
+    /// days missing or old (all of them with `force`, the Refresh button). Public data, so any
+    /// account; never headless or offline (the saved days still show). A newer ask stops an
+    /// older one between two requests, and its answers are dropped.
+    pub fn airing_sched_fetch(&mut self, force: bool) {
+        let range = (self.airing.day0, self.airing.day_end);
+        if range.0 >= range.1 {
+            return;
+        }
+        self.airing.sched_range = Some(range);
+        let Some(h) = self.handle.clone() else { return };
+        if !self.has_list() || rune::is_headless() {
+            return;
+        }
+        let online = !paths::offline_forced();
+        let token = self.airing.sched_generation.clone();
+        let mine = token.fetch_add(1, Ordering::SeqCst) + 1;
+        std::thread::spawn(move || {
+            let Ok(store) = Store::open(&paths::db_file()) else { return };
+            let now = now_unix();
+            let send = |l: schedule::Loaded| h.update_if(move |s, _| s.airing_sched_answer(range, l));
+            send(schedule::load(&store, range.0, range.1, now));
+            if !online || token.load(Ordering::SeqCst) != mine {
+                return;
+            }
+            let mut client = kotora_core::anilist::Client::new(kotora_core::mal::UreqTransport::default());
+            let mut get = |from: i64, to: i64, page: u32| {
+                if token.load(Ordering::SeqCst) != mine {
+                    return Err(ServiceError::Other("a newer ask".into()));
+                }
+                client.schedule(from, to, page)
+            };
+            match schedule::refresh(&store, range.0, range.1, now, force, &mut get) {
+                Ok(true) => send(schedule::load(&store, range.0, range.1, now)),
+                Ok(false) => {}
+                Err(e) => eprintln!("kotora: airing schedule: {}", crate::online::error_text(e)),
+            }
+        });
+    }
+
+    /// The schedule worker's answer, for the days asked. Returns whether anything changed.
+    pub fn airing_sched_answer(&mut self, range: (i64, i64), l: schedule::Loaded) -> bool {
+        if !self.has_list() || self.airing.sched_range != Some(range) {
+            return false;
+        }
+        let days: HashSet<i64> = l.covered.into_iter().collect();
+        if self.airing.sched == l.items && self.airing.sched_days == days {
+            return false;
+        }
+        self.airing.sched = l.items;
+        self.airing.sched_days = days;
+        self.airing_rebuild();
+        true
     }
 
     /// Asks a worker for the browsed season: the saved copy first, then MyAnimeList when it is
@@ -569,18 +667,24 @@ impl State {
         let behind: HashMap<u32, kotora_core::airing::ToWatch> = self.entries.iter().filter_map(|e| Some((e.id, self.to_watch_in(e, shows.get(&e.id).copied())?))).collect();
         let lang = self.prefs.titles;
         let exact = self.exact_times();
+        let mal = self.service == kotora_core::service::ServiceId::Mal;
         let a = &mut self.airing;
         a.minute = now.div_euclid(60);
         let today = a.clock(now);
-        a.day0 = today.midnight();
+        a.day0 = a.midnight(today.day);
+        a.day_end = a.midnight(today.day + 7);
         a.today = today.weekday;
-        // A day more than a week: a DST change in between still ends at a midnight below.
-        let week_end = a.day0 + WEEK + 3600;
+        let (day0, day_end) = (a.day0, a.day_end);
         for d in &mut a.days {
             d.clear();
         }
         a.untimed.clear();
         a.cards.clear();
+        a.extra.clear();
+        // The schedule's shows on this service, and the UTC days it has: there a timetable's slot
+        // gives way to it (a show AniList knows and the schedule hasn't that day doesn't air).
+        let sched_ids: HashSet<u32> = a.sched.iter().filter_map(|x| x.id_for(mal)).collect();
+        let sched_has = |at: i64| a.sched_days.contains(&at.div_euclid(86_400));
         // Another season: a plain grid. No timetable (the shows aired, or have not started), so no
         // week, no countdowns and no "airing" notes.
         let browsing = a.browse.is_some();
@@ -600,14 +704,16 @@ impl State {
                     None => t,
                 });
             let next = tt.and_then(|t| t.next(now));
-            if tt.is_some() {
+            // The week.
+            let known = show.next_airing.is_some() || exact.contains_key(&show.id) || sched_ids.contains(&show.id);
+            // A show in the schedule is timed by it (the pass below).
+            if tt.is_some() && !sched_ids.contains(&show.id) {
                 let is_exact = show.next_airing.is_some() || exact.contains_key(&show.id);
                 kinds[usize::from(entry.is_some())][usize::from(!is_exact)] = true;
             }
-            // The week.
             match tt {
                 Some(t) => {
-                    if let Some((ep, at)) = t.slot_in(a.day0, week_end).filter(|(_, at)| (0..7).contains(&a.day_from_today(*at, now))) {
+                    if let Some((ep, at)) = t.slot_in(day0, day_end).filter(|(_, at)| !(known && sched_has(*at))) {
                         let c = a.clock(at);
                         let note = if at <= now {
                             "aired".to_string()
@@ -664,6 +770,40 @@ impl State {
             let lit = entry.is_some() && next.is_some_and(|(_, at)| at - now < 2 * 86_400);
             let to_watch = behind.get(&show.id).map(|w| (w.label(), w.behind));
             a.cards.push(Card { show: i, meta: meta.join(" \u{b7} "), when, status: entry.map(|(st, _)| st), lit, to_watch });
+        }
+        // The schedule's episodes, on the days it has.
+        if !browsing {
+            let index: HashMap<u32, usize> = a.shows.iter().enumerate().map(|(i, x)| (x.id, i)).collect();
+            let mut extra: HashMap<u32, usize> = HashMap::new();
+            for x in a.sched.iter().filter(|x| (day0..day_end).contains(&x.at) && sched_has(x.at)) {
+                let Some(id) = x.id_for(mal) else { continue };
+                let i = match index.get(&id) {
+                    Some(&i) => i,
+                    None => *extra.entry(id).or_insert_with(|| {
+                        a.extra.extend(x.show_for(mal));
+                        a.shows.len() + a.extra.len() - 1
+                    }),
+                };
+                let show = a.show_at(i);
+                let entry = mine.get(&id).copied().filter(|(st, _)| *st != Status::Dropped);
+                if !a.kind.keeps(&show.format) || !a.mine.keeps(entry.is_some()) {
+                    continue;
+                }
+                kinds[usize::from(entry.is_some())][0] = true;
+                let at = x.at;
+                let note = if at <= now {
+                    "aired".to_string()
+                } else if entry.is_some() {
+                    format!("in {}", airing::countdown(at - now))
+                } else {
+                    String::new()
+                };
+                let k = a.day_from_today(at, now) as usize;
+                let slot = Slot { show: i, episode: x.episode, at, time: a.clock(at).hhmm(), mine: entry.is_some(), note, to_watch: behind.get(&id).map(|w| w.label()) };
+                if let Some(day) = a.days.get_mut(k) {
+                    day.push(slot);
+                }
+            }
         }
         let [[other_exact, other_est], [mine_exact, mine_est]] = kinds;
         a.times = if !(mine_exact || other_exact) {
@@ -734,13 +874,21 @@ impl State {
 
     /// The title of show `i` in the chosen language.
     pub fn airing_title(&self, i: usize) -> &str {
-        let a = &self.airing.shown()[i];
+        self.title_of(&self.airing.shown()[i])
+    }
+
+    /// The title of a week line's show ([`Slot::show`]).
+    pub fn slot_title(&self, i: usize) -> &str {
+        self.title_of(self.airing.show_at(i))
+    }
+
+    fn title_of<'a>(&self, a: &'a SeasonAnime) -> &'a str {
         self.prefs.titles.pick(&a.title, a.title_en.as_deref(), a.title_ja.as_deref())
     }
 
     /// "+ Watching" / "+ Plan to watch" on a card or a line: through the queue, as search does.
     pub fn airing_add(&mut self, id: u32, status: Status) {
-        let Some(show) = self.airing.shown().iter().find(|a| a.id == id) else { return };
+        let Some(show) = self.airing.find(id) else { return };
         let media = show.media();
         match self.add_media(media, status) {
             Ok(_) => self.airing_rebuild(),
@@ -750,9 +898,8 @@ impl State {
 
     /// Opens the details page of show `id`.
     pub fn airing_details(&mut self, id: u32) {
-        let Some(i) = self.airing.shown().iter().position(|a| a.id == id) else { return };
-        let a = &self.airing.shown()[i];
-        let stub = crate::details::Stub { id, title: self.airing_title(i).to_string(), cover_url: a.cover_url.clone(), format: a.format.clone(), episodes: a.episodes, kind: kotora_core::Kind::Anime };
+        let Some(a) = self.airing.find(id) else { return };
+        let stub = crate::details::Stub { id, title: self.title_of(a).to_string(), cover_url: a.cover_url.clone(), format: a.format.clone(), episodes: a.episodes, kind: kotora_core::Kind::Anime };
         self.open_details(stub);
     }
 
@@ -986,6 +1133,10 @@ pub fn tick(s: &mut State, tx: &mut Tx) -> bool {
         return false;
     }
     s.airing_rebuild();
+    // Past midnight: the days moved on, and so does the schedule asked for.
+    if s.airing.sched_range != Some((s.airing.day0, s.airing.day_end)) {
+        s.airing_sched_fetch(false);
+    }
     true
 }
 
@@ -1350,7 +1501,7 @@ fn week(s: &State) -> El {
             WEEK_ROW_H,
             |s: &State, i| match s.airing.week.get(i) {
                 Some(WeekRow::Day(d)) => format!("day/{d}").into(),
-                Some(WeekRow::Slot(d, k)) => s.airing.days[usize::from(*d)].get(*k).map_or_else(|| format!("gone-{i}"), |sl| format!("slot/{}", s.airing.shows[sl.show].id)).into(),
+                Some(WeekRow::Slot(d, k)) => s.airing.days[usize::from(*d)].get(*k).map_or_else(|| format!("gone-{i}"), |sl| format!("slot/{}/{}", s.airing.show_at(sl.show).id, sl.episode)).into(),
                 Some(WeekRow::Nothing(d)) => format!("nothing/{d}").into(),
                 Some(WeekRow::UntimedHead) => "untimed".into(),
                 Some(WeekRow::Untimed(k)) => s.airing.untimed.get(*k).map_or_else(|| format!("gone-{i}"), |(j, _)| format!("untimed/{}", s.airing.shows[*j].id)).into(),
@@ -1399,9 +1550,10 @@ fn day_head(s: &State, d: u8) -> El {
     if today { h.child(el().key("airing/today").size(6.0, 6.0).radius(3.0).fill(PAL.accent)) } else { h }
 }
 
+/// The cover of show `i` of the week ([`Airing::show_at`]).
 fn small_cover(s: &State, i: usize) -> El {
-    let a = &s.airing.shows[i];
-    let tile = cover(a.id, s.airing_title(i), 30.0, 42.0, 11.0);
+    let a = s.airing.show_at(i);
+    let tile = cover(a.id, s.slot_title(i), 30.0, 42.0, 11.0);
     match s.covers.get(a.id, a.cover_url.as_deref(), 30.0, 42.0) {
         Some(img) => tile.child(el().absolute(0.0, 0.0).size(30.0, 42.0).radius(theme::R_XS).pixels(img.pixels())),
         None => tile,
@@ -1421,9 +1573,9 @@ fn add_or_status(s: &State, id: u32, status: Option<Status>) -> El {
 }
 
 fn slot_row(s: &State, sl: &Slot) -> El {
-    let a = &s.airing.shows[sl.show];
+    let a = s.airing.show_at(sl.show);
     let id = a.id;
-    let title = s.airing_title(sl.show);
+    let title = s.slot_title(sl.show);
     let status = s.entries.iter().find(|e| e.id == id).map(|e| e.status);
     let fg = if sl.mine { PAL.text } else { PAL.dim };
     let mut info = row().gap(8.0).center_y().child(text(format!("Ep {}", sl.episode)).font(theme::LABEL_NUM).color(PAL.dim));
@@ -1927,6 +2079,47 @@ pub fn fake(s: &mut State) {
     s.airing_show(season, shows);
 }
 
+/// Scenes: AniList's schedule of the days shown, made up from the fake season's timetables (one
+/// line per episode, exact), plus two shows the season lists don't have (a long-running one and
+/// a small web show). Every day shown counts as saved.
+pub fn fake_schedule(s: &mut State) {
+    s.airing_rebuild();
+    let (from, to) = (s.airing.day0, s.airing.day_end);
+    let mut sched: Vec<Airs> = Vec::new();
+    let as_airs = |show: &SeasonAnime, episode: u32, at: i64| Airs { anilist: show.id, mal: Some(show.id), episode, at, show: show.clone() };
+    let long_running = SeasonAnime { id: 9_950, title: "Harbor Town Detectives".into(), title_en: Some("Harbor Town Detectives".into()), format: "tv".into(), air_status: "currently_airing".into(), start_date: Some("2003-04-05".into()), members: Some(80_000), cover_url: Some("https://cdn.example.invalid/s9950.jpg".into()), ..Default::default() };
+    let web = SeasonAnime { id: 9_951, title: "Kumo no Ue no Pan-ya".into(), title_en: Some("The Bakery Above the Clouds".into()), format: "ona".into(), air_status: "currently_airing".into(), start_date: Some("2026-11-14".into()), members: Some(2_100), cover_url: Some("https://cdn.example.invalid/s9951.jpg".into()), ..Default::default() };
+    let extra = [
+        // Saturdays 18:00 JST, episode 1222 on Saturday 2027-01-16.
+        (long_running, kotora_core::time::days_from_civil(2027, 1, 16) * 86_400 + 9 * 3600 - airing::JST, 1_222u32),
+        // Fridays 21:00 JST, episode 9 on Friday 2027-01-15.
+        (web, kotora_core::time::days_from_civil(2027, 1, 15) * 86_400 + 21 * 3600 - airing::JST, 9),
+    ];
+    let mut t = from;
+    while t < to {
+        let end = (t + WEEK).min(to);
+        for show in &s.airing.shows {
+            if let Some((ep, at)) = Timetable::of(show).and_then(|tt| tt.slot_in(t, end)) {
+                sched.push(as_airs(show, ep, at));
+            }
+        }
+        for (show, at0, ep0) in &extra {
+            let k = (t - at0 + WEEK - 1).div_euclid(WEEK);
+            let at = at0 + k * WEEK;
+            let ep = i64::from(*ep0) + k;
+            if at < end && ep > 0 {
+                sched.push(as_airs(show, ep as u32, at));
+            }
+        }
+        t = end;
+    }
+    sched.sort_by_key(|a| a.at);
+    s.airing.sched = sched;
+    s.airing.sched_days = schedule::days(from, to).collect();
+    s.airing.sched_range = Some((from, to));
+    s.airing_rebuild();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2009,6 +2202,159 @@ mod tests {
         assert!(a.untimed.iter().any(|(i, why)| a.shows[*i].id == 9308 && why.contains("Tuesdays")));
         assert!(a.untimed.iter().any(|(i, why)| a.shows[*i].id == 9312 && why.contains("No broadcast")));
         assert!(!a.untimed.iter().any(|(i, _)| a.shows[*i].id == 9305), "not yet aired: not in the week");
+    }
+
+    /// A schedule row: show `id` (AniList id `id`, MyAnimeList id `id + 50_000`), episode `ep`.
+    fn airs(id: u32, ep: u32, at: i64, format: &str) -> Airs {
+        let show = SeasonAnime { id, title: format!("Scheduled {id}"), format: format.into(), air_status: "currently_airing".into(), ..Default::default() };
+        Airs { anilist: id, mal: Some(id + 50_000), episode: ep, at, show }
+    }
+
+    /// The page with only `sched` as its schedule (every UTC day of the week covered) and the
+    /// clock at `now`.
+    fn with_schedule(s: &mut State, now: i64, sched: Vec<Airs>) {
+        s.fixed_now = Some(now);
+        s.airing_rebuild();
+        let a = &mut s.airing;
+        a.sched = sched;
+        a.sched_days = schedule::days(a.day0, a.day_end).collect();
+        s.airing_rebuild();
+    }
+
+    /// Ids and episodes of day `d`, in time order.
+    fn day_of(s: &State, d: usize) -> Vec<(u32, u32, String)> {
+        let a = &s.airing;
+        a.days[d].iter().map(|x| (a.show_at(x.show).id, x.episode, x.note.clone())).collect()
+    }
+
+    /// Issue #4: AniList's next airing moves to next week as soon as an episode airs, so a show
+    /// that aired this morning left Today. The schedule keeps every episode of the local day.
+    #[test]
+    fn todays_episodes_stay_on_today_after_they_air() {
+        let mut s = page();
+        s.service = kotora_core::service::ServiceId::AniList;
+        // FAKE_NOW is Friday 09:00 at UTC+1. Show 700 (in the season list) aired episode 8 at
+        // 07:00; AniList now says episode 9, next Friday.
+        let now = FAKE;
+        let exact = kotora_core::airing::NextAiring { episode: 9, at: now - 2 * 3600 + WEEK };
+        let mut shows = s.airing.shows.clone();
+        shows.push(SeasonAnime { id: 700, title: "Exact Show".into(), format: "tv".into(), air_status: "currently_airing".into(), next_airing: Some(exact), members: Some(1), ..Default::default() });
+        s.airing.shows = shows;
+        s.fixed_now = Some(now);
+        s.airing_rebuild();
+        assert!(!day_of(&s, 0).iter().any(|x| x.0 == 700), "without the schedule, the aired episode is gone (the bug)");
+        with_schedule(
+            &mut s,
+            now,
+            vec![
+                airs(700, 8, now - 2 * 3600, "TV"),
+                // Not in the season lists: a long-running show, earlier today at 00:30.
+                airs(9_901, 1_222, now - 8 * 3600 - 1800, "tv"),
+                // Late tonight, 23:59, and just past midnight (tomorrow).
+                airs(9_902, 4, now + 15 * 3600 - 60, "ona"),
+                airs(9_903, 2, now + 15 * 3600 + 60, "tv"),
+            ],
+        );
+        let today = day_of(&s, 0);
+        assert!(today.contains(&(9_901, 1_222, "aired".into())), "{today:?}");
+        assert!(today.contains(&(700, 8, "aired".into())), "{today:?}");
+        assert!(today.iter().any(|x| x.0 == 9_902));
+        assert!(day_of(&s, 1).iter().any(|x| x.0 == 9_903));
+        assert!(!s.airing.days.iter().flatten().any(|x| s.airing.show_at(x.show).id == 700 && x.episode == 9), "next Friday is past the 7 days");
+        // The shows the season lists lack are the page's own, for the title, cover and details.
+        let i = s.airing.days[0].iter().find(|x| s.airing.show_at(x.show).id == 9_901).unwrap().show;
+        assert_eq!(s.slot_title(i), "Scheduled 9901");
+        assert!(s.airing.find(9_901).is_some());
+        // Filters apply to them too.
+        s.airing_kind(Kind::Ona);
+        let ids: Vec<u32> = s.airing.days.iter().flatten().map(|x| s.airing.show_at(x.show).id).filter(|id| *id >= 9_900).collect();
+        assert_eq!(ids, [9_902]);
+    }
+
+    /// On MyAnimeList the schedule's shows go by their MyAnimeList id, and one AniList can't tie
+    /// to MyAnimeList is left out (it couldn't be added to the list).
+    #[test]
+    fn a_myanimelist_account_matches_the_schedule_by_myanimelist_id() {
+        let mut s = page();
+        let now = FAKE;
+        // Show 0 (Lanterns, on the list, Saturdays) under AniList id 4: tomorrow at 15:30.
+        let mut lanterns = airs(4, 7, now + 6 * 3600 + 30 * 60 + 86_400, "tv");
+        lanterns.mal = Some(0);
+        let mut unknown = airs(9_904, 1, now + 3600, "tv");
+        unknown.mal = None;
+        with_schedule(&mut s, now, vec![lanterns, unknown]);
+        let sat = day_of(&s, 1);
+        assert_eq!(sat.iter().filter(|x| x.0 == 0).count(), 1, "one line, not the estimate and the schedule: {sat:?}");
+        assert!(!s.airing.days.iter().flatten().any(|x| s.airing.show_at(x.show).id == 9_904 + 50_000));
+        assert!(s.airing.extra.is_empty());
+    }
+
+    /// West of UTC: a day runs from 05:00 to 05:00 UTC, so 01:00 UTC Saturday is still Friday.
+    #[test]
+    fn the_days_follow_a_zone_west_of_utc() {
+        let mut s = page();
+        s.service = kotora_core::service::ServiceId::AniList;
+        s.airing.shows.clear();
+        s.airing.tz = Some(-5 * 3600);
+        // Saturday 2027-01-16 03:00 UTC = Friday 22:00 in New York.
+        let sat = kotora_core::time::days_from_civil(2027, 1, 16) * 86_400;
+        let now = sat + 3 * 3600;
+        with_schedule(&mut s, now, vec![airs(9_910, 1, sat + 3600, "tv"), airs(9_911, 1, sat + 5 * 3600 - 60, "tv"), airs(9_912, 1, sat + 5 * 3600 + 1800, "tv")]);
+        assert_eq!(s.airing.today, 4, "Friday");
+        assert_eq!(day_of(&s, 0), [(9_910, 1, "aired".into()), (9_911, 1, String::new())]);
+        assert_eq!(day_of(&s, 1), [(9_912, 1, String::new())]);
+        let t = &s.airing.days[0][0].time;
+        assert_eq!(t, "20:00");
+    }
+
+    /// Summer time ends in New York on Sunday 2026-11-01 at 02:00 (06:00 UTC): that Sunday is 25
+    /// hours long. Episodes late on Sunday stay on Sunday, and the 7th day ends at its midnight.
+    #[test]
+    fn a_summer_time_change_keeps_every_day_whole() {
+        fn new_york(t: i64) -> i64 {
+            let change = kotora_core::time::days_from_civil(2026, 11, 1) * 86_400 + 6 * 3600;
+            if t < change { -4 * 3600 } else { -5 * 3600 }
+        }
+        let mut s = page();
+        s.service = kotora_core::service::ServiceId::AniList;
+        s.airing.shows.clear();
+        s.airing.tz_rule = Some(new_york);
+        let utc = |d: u32, h: i64, m: i64| kotora_core::time::days_from_civil(2026, if d >= 20 { 10 } else { 11 }, i64::from(d)) * 86_400 + h * 3600 + m * 60;
+        // Saturday Oct 31, 12:00 EDT.
+        let now = utc(31, 16, 0);
+        with_schedule(
+            &mut s,
+            now,
+            vec![
+                airs(9_920, 1, utc(31, 4, 30), "tv"),  // Sat 00:30 EDT: today
+                airs(9_921, 1, utc(2, 4, 30), "tv"),   // Sun 23:30 EST: Sunday, though 24 h after Sat 23:30 EDT
+                airs(9_922, 1, utc(2, 5, 10), "tv"),   // Mon 00:10 EST
+                airs(9_923, 1, utc(7, 4, 30), "tv"),   // Fri Nov 6 23:30 EST: the 7th day
+                airs(9_924, 1, utc(7, 5, 30), "tv"),   // Sat Nov 7 00:30 EST: past the 7 days
+            ],
+        );
+        let a = &s.airing;
+        assert_eq!((a.day0, a.day_end), (utc(31, 4, 0), utc(7, 5, 0)));
+        assert_eq!(day_of(&s, 0), [(9_920, 1, "aired".into())]);
+        assert_eq!(day_of(&s, 1), [(9_921, 1, String::new())]);
+        assert_eq!(s.airing.days[1][0].time, "23:30");
+        assert_eq!(day_of(&s, 2), [(9_922, 1, String::new())]);
+        assert_eq!(day_of(&s, 6), [(9_923, 1, String::new())]);
+        assert!(!s.airing.days.iter().flatten().any(|x| s.airing.show_at(x.show).id == 9_924));
+    }
+
+    #[test]
+    fn a_schedule_answer_for_other_days_is_dropped() {
+        let mut s = page();
+        s.airing.sched_range = Some((s.airing.day0, s.airing.day_end));
+        let range = (s.airing.day0 - 86_400, s.airing.day_end - 86_400);
+        let l = schedule::Loaded { items: vec![airs(9_930, 1, FAKE, "tv")], covered: vec![FAKE.div_euclid(86_400)], stale: vec![] };
+        assert!(!s.airing_sched_answer(range, l));
+        let range = (s.airing.day0, s.airing.day_end);
+        let l = schedule::Loaded { items: vec![airs(9_930, 1, FAKE, "tv")], covered: vec![FAKE.div_euclid(86_400)], stale: vec![] };
+        assert!(s.airing_sched_answer(range, l));
+        let l = schedule::Loaded { items: vec![airs(9_930, 1, FAKE, "tv")], covered: vec![FAKE.div_euclid(86_400)], stale: vec![] };
+        assert!(!s.airing_sched_answer(range, l), "the same again: no redraw");
     }
 
     #[test]

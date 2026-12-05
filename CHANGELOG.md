@@ -24,6 +24,13 @@ All notable changes to Kotora. Versions follow [semantic versioning](https://sem
   release.
 
 ### Fixed
+- **Airing kept every show of the day** ([#4](https://github.com/hanami117/kotora/issues/4)): a show that aired
+  earlier today no longer leaves Today. With exact times, Kotora placed each show by the service's "next episode",
+  which moves to next week as soon as an episode airs. The days of This week now come from AniList's airing
+  schedule (public data, for MyAnimeList accounts too): every episode of each day at its exact time, in your time
+  zone (summer time changes included), with what aired already marked "aired". Long-running and less followed
+  shows the season lists leave out are in it too. The schedule is saved by day and asked for again after a few
+  hours; offline, the season's timetables fill in as before.
 - **Start at login from the AppImage:** the autostart entry now runs the AppImage file, not the binary inside
   its temporary mount, which is gone after a logout. (The 0.5.3 AppImage repairs such an entry when it starts.)
 

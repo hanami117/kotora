@@ -186,8 +186,13 @@ impl<T: Transport> Client<T> {
 
     /// One GraphQL request; returns `data`.
     fn query(&mut self, access: &str, query: &str, variables: Value) -> Result<Value, CallError> {
+        self.send_query(Some(access), query, variables)
+    }
+
+    /// One GraphQL request, signed in or not (`None`: public data, no token sent); returns `data`.
+    fn send_query(&mut self, access: Option<&str>, query: &str, variables: Value) -> Result<Value, CallError> {
         let body = json!({ "query": query, "variables": variables }).to_string();
-        let req = Request { method: "POST", url: API.into(), bearer: Some(access.to_string()), form: None, json: Some(body) };
+        let req = Request { method: "POST", url: API.into(), bearer: access.map(str::to_string), form: None, json: Some(body) };
         let mut attempt = 0;
         loop {
             let wait = self.limiter.lock().unwrap_or_else(|e| e.into_inner()).acquire(Instant::now());
@@ -365,6 +370,16 @@ media(season: $season, seasonYear: $year, type: ANIME, sort: POPULARITY_DESC, is
     )
 }
 
+/// Every episode airing in a time range (AniList's `airingSchedule`): public data, no token.
+/// `airingAt_greater` and `_lesser` are strict, so the caller widens the range by a second.
+#[cfg(feature = "desktop")]
+fn schedule_query() -> String {
+    format!(
+        "query ($from: Int, $to: Int, $page: Int) {{ Page(page: $page, perPage: {SEASON_PAGE}) {{ pageInfo {{ hasNextPage }} \
+airingSchedules(airingAt_greater: $from, airingAt_lesser: $to, sort: TIME) {{ episode airingAt media {{ {MEDIA} isAdult }} }} }} }}"
+    )
+}
+
 // ----------------------------------------------------------------------------------- JSON shapes
 
 #[derive(Deserialize, Default, Clone, Copy)]
@@ -426,6 +441,8 @@ struct RawMedia {
     popularity: Option<u32>,
     cover_image: Cover,
     next_airing_episode: Option<RawNext>,
+    /// Asked for by the airing schedule only (it has no `isAdult` filter of its own).
+    is_adult: bool,
 }
 
 fn non_empty(s: Option<String>) -> Option<String> {
@@ -786,29 +803,78 @@ pub fn parse_season(data: Value) -> Result<(Vec<SeasonAnime>, bool), ServiceErro
         .into_iter()
         .filter(|r| r.media.id != 0)
         .map(|r| {
-            let m = r.media.media();
             let mine = r.media_list_entry.and_then(|e| Some((status_of(e.status.as_deref()?)?.0.mal_name().to_string(), e.progress)));
-            SeasonAnime {
-                id: m.id,
-                title: m.title,
-                title_en: m.title_en,
-                title_ja: m.title_ja,
-                synonyms: m.synonyms,
-                format: m.format,
-                episodes: m.episodes,
-                air_status: m.air_status,
-                start_date: m.start_date,
-                end_date: r.media.end_date.text(),
-                broadcast: m.broadcast,
-                mean: r.media.mean(),
-                members: r.media.popularity,
-                cover_url: m.cover_url,
-                mine,
-                next_airing: m.next_airing,
-            }
+            r.media.season_anime(mine)
         })
         .collect();
     Ok((shows, more))
+}
+
+impl RawMedia {
+    /// A season card or an airing schedule row: the media as the Airing page keeps it.
+    fn season_anime(&self, mine: Option<(String, u32)>) -> SeasonAnime {
+        let m = self.media();
+        SeasonAnime {
+            id: m.id,
+            title: m.title,
+            title_en: m.title_en,
+            title_ja: m.title_ja,
+            synonyms: m.synonyms,
+            format: m.format,
+            episodes: m.episodes,
+            air_status: m.air_status,
+            start_date: m.start_date,
+            end_date: self.end_date.text(),
+            broadcast: m.broadcast,
+            mean: self.mean(),
+            members: self.popularity,
+            cover_url: m.cover_url,
+            mine,
+            next_airing: m.next_airing,
+        }
+    }
+}
+
+/// An airing schedule page (`Page { airingSchedules }`): every episode in the time range asked
+/// for, soonest first, and whether more follow. Adult media are left out (the season list asks
+/// `isAdult: false`; the schedule can't).
+#[cfg(feature = "desktop")]
+pub fn parse_schedule(data: Value) -> Result<(Vec<crate::schedule::Airs>, bool), ServiceError> {
+    #[derive(Deserialize)]
+    struct Data {
+        #[serde(rename = "Page")]
+        page: Option<Pg>,
+    }
+    #[derive(Deserialize, Default)]
+    #[serde(default, rename_all = "camelCase")]
+    struct Pg {
+        page_info: Option<Info>,
+        airing_schedules: Vec<Row>,
+    }
+    #[derive(Deserialize, Default)]
+    #[serde(default, rename_all = "camelCase")]
+    struct Info {
+        has_next_page: bool,
+    }
+    #[derive(Deserialize, Default)]
+    #[serde(default, rename_all = "camelCase")]
+    struct Row {
+        episode: u32,
+        airing_at: i64,
+        media: Option<RawMedia>,
+    }
+    let d: Data = read(data, "airing schedule")?;
+    let p = d.page.unwrap_or_default();
+    let more = p.page_info.is_some_and(|i| i.has_next_page);
+    let rows = p
+        .airing_schedules
+        .into_iter()
+        .filter_map(|r| {
+            let m = r.media.filter(|m| m.id != 0 && !m.is_adult)?;
+            (r.episode > 0).then(|| crate::schedule::Airs { anilist: m.id, mal: m.id_mal.filter(|i| *i > 0), episode: r.episode, at: r.airing_at, show: m.season_anime(None) })
+        })
+        .collect();
+    Ok((rows, more))
 }
 
 /// AniList's description is HTML-ish even when asked for none (`<br>`, `<i>`): plain text.
@@ -1076,6 +1142,15 @@ impl<T: Transport> Client<T> {
     pub fn season(&mut self, access: &str, season: airing::Season, page: u32) -> Result<(Vec<SeasonAnime>, bool), ServiceError> {
         let vars = json!({ "season": season.name().to_ascii_uppercase(), "year": season.year, "page": page + 1 });
         parse_season(self.query(access, &season_query(), vars)?)
+    }
+
+    /// One page (from 0) of every episode that airs in `[from, to)` (unix seconds), soonest
+    /// first, and whether more follow. AniList's public data: no sign-in, no token, through the
+    /// app's AniList budget. The Airing page's days (`schedule`), for any account.
+    #[cfg(feature = "desktop")]
+    pub fn schedule(&mut self, from: i64, to: i64, page: u32) -> Result<(Vec<crate::schedule::Airs>, bool), ServiceError> {
+        let vars = json!({ "from": from - 1, "to": to, "page": page + 1 });
+        parse_schedule(self.send_query(None, &schedule_query(), vars)?)
     }
 }
 

@@ -24,7 +24,8 @@ Website: <https://kotora.moe> · Support: <https://ko-fi.com/hanami117>
 
 - Your MyAnimeList or AniList list (from 0.2): Watching, Plan to watch, Completed, On hold, Dropped, with
   covers, progress, score and airing information. Airing times are AniList's exact schedule, on MyAnimeList too
-  for the shows you watch or plan to watch (else estimated from the weekly broadcast slot).
+  for the shows you watch or plan to watch (else estimated from the weekly broadcast slot). The Airing page's
+  days list every episode of each day at its exact time, from AniList's public airing schedule.
 - Recognises the episode in your player and offers to record it ("Update to episode 6"). Updating
   automatically is a switch, and it is off by default.
 - Edit progress, score and status. Changes go to a visible sync queue, so they work offline and conflicts
@@ -176,8 +177,9 @@ also set `KOTORA_MAL_CLIENT_ID` or `KOTORA_ANILIST_CLIENT_ID`, which win over bo
 - **No telemetry, no analytics, no account of ours.** Apart from your list service, the update check below is
   the only thing Kotora sends anywhere on its own.
 - Your list lives on MyAnimeList or AniList. Kotora keeps a local copy to work offline, and covers in a cache you
-  can delete. Kotora talks to AniList only for your own account, within AniList's rate limit, and never exports
-  or collects AniList's data.
+  can delete. Kotora talks to AniList only for your own account and, on the Airing page, for AniList's public
+  airing schedule of the days shown (no sign-in, no token; kept a few weeks at most), within AniList's rate limit,
+  and never exports or collects AniList's data.
 - **Update check:** once a day, a plain GET of `https://updates.kotora.moe/latest.json` with the User-Agent
   `Kotora/<version>` and four values: the Kotora version, the OS (Linux, macOS or Windows), the processor type
   (x86_64 or arm64) and how it was installed (AUR, AppImage, install.sh, Homebrew, DMG, …), plus a flag on the first

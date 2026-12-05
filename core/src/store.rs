@@ -837,6 +837,13 @@ impl Store {
         Ok(())
     }
 
+    /// The keys that start with `prefix` (no `%` or `_` in it: it is matched as is).
+    pub fn kv_keys(&self, prefix: &str) -> Result<Vec<String>> {
+        let mut q = self.conn.prepare("SELECT key FROM kv WHERE substr(key, 1, length(?1)) = ?1")?;
+        let keys = q.query_map([prefix], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok(keys)
+    }
+
     /// The user's profile picture URL (`None`: none set or not asked yet) and when it was last
     /// asked for. Kept in `kv`, so sign out deletes it with the rest.
     pub fn picture(&self, service: &str) -> Result<(Option<String>, Option<i64>)> {

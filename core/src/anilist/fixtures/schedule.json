@@ -1,0 +1,7 @@
+{"data":{"Page":{"pageInfo":{"hasNextPage":true},"airingSchedules":[
+ {"episode":8,"airingAt":1795271400,"media":{"id":170001,"idMal":60001,"title":{"romaji":"Kirigaoka no Lantern","english":"Lanterns of Kirigaoka"},"format":"TV","episodes":12,"status":"RELEASING","startDate":{"year":2026,"month":10,"day":3},"endDate":{},"averageScore":81,"popularity":52011,"coverImage":{"medium":"https://s4.anilist.example.invalid/media/anime/cover/small/bx170001.jpg"},"nextAiringEpisode":{"episode":9,"airingAt":1795876200},"isAdult":false}},
+ {"episode":3,"airingAt":1795275000,"media":{"id":170020,"idMal":null,"title":{"romaji":"Kumo no Ue no Pan-ya"},"format":"ONA","episodes":24,"status":"RELEASING","startDate":{"year":2026,"month":11,"day":14},"endDate":{},"popularity":900,"coverImage":{},"isAdult":false}},
+ {"episode":5,"airingAt":1795278600,"media":{"id":170030,"idMal":60030,"title":{"romaji":"Grown-up Show"},"format":"TV","status":"RELEASING","isAdult":true}},
+ {"episode":0,"airingAt":1795280000,"media":{"id":170040,"title":{"romaji":"Recap"},"format":"TV","status":"RELEASING","isAdult":false}},
+ {"episode":4,"airingAt":1795281000,"media":null}
+]}}}

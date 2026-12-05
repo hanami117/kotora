@@ -31,6 +31,8 @@ pub mod queue;
 pub mod ratelimit;
 #[cfg(feature = "desktop")]
 pub mod recognize;
+#[cfg(feature = "desktop")]
+pub mod schedule;
 pub mod score;
 pub mod service;
 pub mod stats;

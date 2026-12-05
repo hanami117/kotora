@@ -18,6 +18,8 @@ const LIST2: &str = include_str!("fixtures/list-chunk2.json");
 const DETAILS: &str = include_str!("fixtures/details.json");
 const SEASON: &str = include_str!("fixtures/season.json");
 const SEARCH: &str = include_str!("fixtures/search.json");
+#[cfg(feature = "desktop")]
+const SCHEDULE: &str = include_str!("fixtures/schedule.json");
 
 /// What a test transport saw: URL, bearer, JSON body.
 type Seen = Arc<Mutex<Vec<(String, Option<String>, Value)>>>;
@@ -342,6 +344,22 @@ fn a_season_page_reads_shows_mine_and_exact_airing() {
     let (mut c, seen, _) = client(vec![ok(SEASON)]);
     c.season(JWT, airing::Season { year: 2026, quarter: 3 }, 1).unwrap();
     assert_eq!(seen.lock().unwrap()[0].2["variables"], json!({ "season": "FALL", "year": 2026, "page": 2 }));
+}
+
+#[cfg(feature = "desktop")]
+#[test]
+fn the_airing_schedule_is_public_and_leaves_out_adult_and_broken_rows() {
+    let (rows, more) = parse_schedule(data(SCHEDULE)).unwrap();
+    assert!(more);
+    assert_eq!(rows.iter().map(|r| (r.anilist, r.mal, r.episode, r.at)).collect::<Vec<_>>(), [(170001, Some(60001), 8, 1_795_271_400), (170020, None, 3, 1_795_275_000)]);
+    assert_eq!((rows[0].show.title_en.as_deref(), rows[0].show.members, rows[0].show.format.as_str()), (Some("Lanterns of Kirigaoka"), Some(52011), "tv"));
+    assert_eq!(rows[1].show.format, "ona");
+    let (mut c, seen, _) = client(vec![ok(SCHEDULE)]);
+    c.schedule(1_795_219_200, 1_795_305_600, 0).unwrap();
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen[0].1, None, "no token for public data");
+    assert_eq!(seen[0].2["variables"], json!({ "from": 1_795_219_199, "to": 1_795_305_600, "page": 1 }), "airingAt_greater is strict: a second earlier");
+    assert!(seen[0].2["query"].as_str().unwrap().contains("airingSchedules(airingAt_greater: $from, airingAt_lesser: $to, sort: TIME)"));
 }
 
 #[test]

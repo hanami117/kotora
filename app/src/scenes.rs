@@ -1207,6 +1207,12 @@ pub const SCENES: &[Scene] = &[
             .collect();
         s.set_air_times(times);
     }),
+    // AniList's schedule of the week (issue #4): what aired earlier today stays on Today, and
+    // shows the season lists lack (a long-running one, a small web show) are in it too.
+    ("airing-week-schedule", |s| {
+        airing(s, crate::airing::View::Week);
+        crate::airing::fake_schedule(s);
+    }),
     ("airing-season", |s| airing(s, crate::airing::View::Season)),
     // The list's airing shows with the most episodes out and not watched first.
     ("airing-season-to-watch", |s| {
