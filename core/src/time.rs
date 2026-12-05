@@ -101,10 +101,66 @@ impl Clock {
         self.day * 86_400 - self.offset
     }
 
-    /// "23:30".
+    /// "23:30", always 24-hour (stored forms, tests).
     pub fn hhmm(&self) -> String {
         format!("{:02}:{:02}", self.minute / 60, self.minute % 60)
     }
+
+    /// The time as the user reads it: "23:30", or "11:30 PM" with the 12-hour clock
+    /// ([`set_hour12`]). Every time the app shows goes through this.
+    pub fn time(&self) -> String {
+        clock_text(self.minute, hour12())
+    }
+}
+
+static HOUR12: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Sets the clock times are shown in, for the whole process: `true` the 12-hour clock with AM
+/// and PM, `false` the 24-hour clock (the default).
+pub fn set_hour12(on: bool) {
+    HOUR12.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+thread_local! {
+    static HERE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Tests, which run side by side: the clock for this thread only (`None`: the process's).
+pub fn set_hour12_here(on: Option<bool>) {
+    HERE.set(on);
+}
+
+/// Whether times are shown with the 12-hour clock ([`set_hour12`]).
+pub fn hour12() -> bool {
+    HERE.get().unwrap_or_else(|| HOUR12.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// `minute` (after midnight) as "16:05", or as "4:05 PM" with `h12` (midnight "12:00 AM", noon
+/// "12:00 PM").
+pub fn clock_text(minute: u32, h12: bool) -> String {
+    let (h, m) = ((minute / 60) % 24, minute % 60);
+    if !h12 {
+        return format!("{h:02}:{m:02}");
+    }
+    let h1 = if h % 12 == 0 { 12 } else { h % 12 };
+    format!("{h1}:{m:02} {}", if h < 12 { "AM" } else { "PM" })
+}
+
+/// Whether a locale name (`en_US.UTF-8`, `de_DE`, `en-CA`) uses the 12-hour clock, by its region:
+/// the places where AM and PM are the usual way to write the time. `None`: no region to tell by
+/// (`C`, `POSIX`, a bare language).
+pub fn locale_hour12(name: &str) -> Option<bool> {
+    let name = name.split(['.', '@']).next()?.trim();
+    let mut parts = name.split(['_', '-']);
+    let lang = parts.next()?.to_ascii_lowercase();
+    // `zh-Hant-TW`: the region is the last two-letter part.
+    let region = parts.rfind(|p| p.len() == 2 && p.chars().all(|c| c.is_ascii_alphabetic()))?.to_ascii_uppercase();
+    Some(match region.as_str() {
+        // French Canada writes 24-hour times; English Canada AM and PM.
+        "CA" => lang == "en",
+        "US" | "AU" | "NZ" | "PH" | "IN" | "PK" | "BD" | "EG" | "SA" | "JO" | "MY" | "CO" | "SV" | "HN" | "NI" | "TW" | "KR" => true,
+        _ => false,
+    })
 }
 
 /// Where the UTC offset comes from when the app knows better than the C library (Android: the
@@ -199,6 +255,35 @@ pub fn age(then: i64, now: i64) -> String {
         "h" => format!("{n} h"),
         u if n == 1 => format!("1 {u}"),
         u => format!("{n} {u}s"),
+    }
+}
+
+#[cfg(test)]
+mod clock_tests {
+    use super::*;
+
+    #[test]
+    fn times_read_in_24_or_12_hours() {
+        let t = |h: u32, m: u32, h12| clock_text(h * 60 + m, h12);
+        assert_eq!(t(16, 5, false), "16:05");
+        assert_eq!(t(0, 30, false), "00:30");
+        assert_eq!(t(16, 5, true), "4:05 PM");
+        assert_eq!(t(0, 0, true), "12:00 AM", "midnight");
+        assert_eq!(t(0, 30, true), "12:30 AM");
+        assert_eq!(t(11, 59, true), "11:59 AM");
+        assert_eq!(t(12, 0, true), "12:00 PM", "noon");
+        assert_eq!(t(23, 30, true), "11:30 PM");
+        assert_eq!(t(9, 0, true), "9:00 AM");
+        // A clock: the same either way through `hhmm`.
+        let c = Clock::at(15 * 3600 + 30 * 60, 0);
+        assert_eq!(c.hhmm(), "15:30");
+    }
+
+    #[test]
+    fn a_locale_says_its_clock_by_its_region() {
+        for (name, h12) in [("en_US.UTF-8", Some(true)), ("en_GB.UTF-8", Some(false)), ("de_DE.UTF-8", Some(false)), ("it_IT", Some(false)), ("ja_JP.UTF-8", Some(false)), ("en-AU", Some(true)), ("en_CA.UTF-8", Some(true)), ("fr_CA.UTF-8", Some(false)), ("zh-Hant-TW", Some(true)), ("en_IN@euro", Some(true)), ("C", None), ("POSIX", None), ("C.UTF-8", None), ("en", None), ("", None)] {
+            assert_eq!(locale_hour12(name), h12, "{name}");
+        }
     }
 }
 

@@ -16,6 +16,7 @@ mod airing;
 mod airnotes;
 mod art;
 mod chrome;
+mod clockfmt;
 mod autostart;
 mod clientid;
 mod crashlog;

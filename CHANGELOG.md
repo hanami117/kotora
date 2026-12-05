@@ -13,6 +13,11 @@ All notable changes to Kotora. Versions follow [semantic versioning](https://sem
   sync"), and Undo is still there. The banner and the notification say it too when you press Update yourself on an
   episode that skips, whatever the sync state. Kotora still asks for an episode that
   hasn't aired yet, a rewatch, a player seen only by its open file, and a match it isn't sure of.
+- **12-hour clock** ([#5](https://github.com/hanami117/kotora/issues/5)): Settings → Appearance → **Time format**:
+  System, 24-hour or 12-hour (AM/PM) (`[display] time_format`). System follows your region settings (the locale on
+  Linux, System Settings on macOS, the time format on Windows) and is 24-hour when they say nothing. Every time
+  shown follows at once: the Airing page and its cards, Home, "hasn't aired yet (expected …)", "Last checked" and
+  `kot airing` / `kot`.
 
 ### Packaging
 - **Linux AppImage:** `Kotora-<version>-x86_64.AppImage` (and `Kotora-x86_64.AppImage`, the same file under a

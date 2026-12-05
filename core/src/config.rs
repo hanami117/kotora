@@ -62,6 +62,7 @@
 //! titles = "romaji"            # or "english", "japanese"; romaji when a title is missing
 //! theme = "system"             # or "light", "dark"; system follows the desktop (dark when unknown)
 //! intro = true                 # the startup animation when Kotora opens with its window
+//! time_format = "system"       # or "24h", "12h" (AM/PM); system follows the region (24h when unknown)
 //! settings_section = "general" # the Settings section opened last (written by the app)
 //! list_kind = "anime"          # the sidebar's Anime | Manga switch as it was left (written by the app)
 //!
@@ -320,6 +321,50 @@ impl TitleLang {
     }
 }
 
+/// Settings → Appearance → Time format: how clock times are shown (Airing, Home, notifications,
+/// `kot`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+pub enum TimeFormat {
+    /// The system's region settings; the 24-hour clock when they say nothing.
+    #[default]
+    #[serde(rename = "system")]
+    System,
+    #[serde(rename = "24h")]
+    H24,
+    #[serde(rename = "12h")]
+    H12,
+}
+
+impl TimeFormat {
+    pub const ALL: [TimeFormat; 3] = [TimeFormat::System, TimeFormat::H24, TimeFormat::H12];
+
+    /// The `config.toml` value.
+    pub fn key(self) -> &'static str {
+        match self {
+            TimeFormat::System => "system",
+            TimeFormat::H24 => "24h",
+            TimeFormat::H12 => "12h",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TimeFormat::System => "System",
+            TimeFormat::H24 => "24-hour",
+            TimeFormat::H12 => "12-hour (AM/PM)",
+        }
+    }
+
+    /// Whether the 12-hour clock is in force, given what the system says (`None`: nothing).
+    pub fn is_12h(self, system: Option<bool>) -> bool {
+        match self {
+            TimeFormat::System => system.unwrap_or(false),
+            TimeFormat::H24 => false,
+            TimeFormat::H12 => true,
+        }
+    }
+}
+
 /// Settings → Appearance: light, dark, or whatever the desktop prefers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -432,6 +477,8 @@ pub struct Display {
     pub theme: Theme,
     /// The startup animation on a cold start with a window (on by default).
     pub intro: bool,
+    /// How clock times are shown.
+    pub time_format: TimeFormat,
     /// The Settings section opened last ("general", "detection", …; the app reads it).
     pub settings_section: String,
     /// The sidebar's Anime | Manga switch, as it was left (`"anime"` or `"manga"`).
@@ -440,7 +487,7 @@ pub struct Display {
 
 impl Default for Display {
     fn default() -> Self {
-        Display { titles: TitleLang::default(), theme: Theme::default(), intro: true, settings_section: String::new(), list_kind: crate::Kind::Anime }
+        Display { titles: TitleLang::default(), theme: Theme::default(), intro: true, time_format: TimeFormat::default(), settings_section: String::new(), list_kind: crate::Kind::Anime }
     }
 }
 
@@ -1399,6 +1446,15 @@ mod tests {
     #[test]
     fn title_language_falls_back_to_romaji() {
         assert_eq!(Config::parse("").unwrap().display.titles, TitleLang::Romaji);
+        assert_eq!(Config::parse("").unwrap().display.time_format, TimeFormat::System, "follows the system by default");
+        assert!(Config::parse("[display]\ntime_format = \"am\"\n").is_err(), "an unknown value is refused");
+        for f in TimeFormat::ALL {
+            let t = set_line("[display]\ntitles = \"english\"\n", "display", "time_format", &quote(f.key()));
+            let c = Config::parse(&t).unwrap();
+            assert_eq!((c.display.time_format, c.display.titles), (f, TitleLang::English));
+        }
+        assert!(!TimeFormat::System.is_12h(None), "24-hour when the system says nothing");
+        assert!(TimeFormat::System.is_12h(Some(true)) && !TimeFormat::H24.is_12h(Some(true)) && TimeFormat::H12.is_12h(Some(false)));
         assert_eq!(Config::parse("[display]\ntitles = \"english\"\n").unwrap().display.titles, TitleLang::English);
         assert_eq!(Config::parse("[display]\ntitles = \"japanese\"\n").unwrap().display.titles, TitleLang::Japanese);
         assert!(Config::parse("[display]\ntitles = \"klingon\"\n").is_err(), "an unknown value is refused, never written");

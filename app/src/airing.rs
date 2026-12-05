@@ -370,7 +370,7 @@ impl Airing {
             1 => "Tomorrow",
             _ => DAY_SHORT[usize::from(c.weekday)],
         };
-        format!("{day} {}", c.hhmm())
+        format!("{day} {}", c.time())
     }
 }
 
@@ -724,7 +724,7 @@ impl State {
                         };
                         let k = a.day_from_today(at, now) as usize;
                         if let Some(day) = a.days.get_mut(k) {
-                            day.push(Slot { show: i, episode: ep, at, time: c.hhmm(), mine: entry.is_some(), note, to_watch: behind.get(&show.id).map(|w| w.label()) });
+                            day.push(Slot { show: i, episode: ep, at, time: c.time(), mine: entry.is_some(), note, to_watch: behind.get(&show.id).map(|w| w.label()) });
                         }
                     }
                 }
@@ -754,7 +754,7 @@ impl State {
             let when = match (next, show.air_status.as_str()) {
                 (Some((ep, at)), _) => {
                     let c = a.clock(at);
-                    let slot = format!("{} {}", DAY_SHORT[usize::from(c.weekday)], c.hhmm());
+                    let slot = format!("{} {}", DAY_SHORT[usize::from(c.weekday)], c.time());
                     if entry.is_some() { format!("{slot} \u{b7} ep {ep} in {}", airing::countdown(at - now)) } else { format!("{slot} \u{b7} ep {ep}") }
                 }
                 (None, "not_yet_aired") => match show.start_date.as_deref().map(crate::details::date_text) {
@@ -799,7 +799,7 @@ impl State {
                     String::new()
                 };
                 let k = a.day_from_today(at, now) as usize;
-                let slot = Slot { show: i, episode: x.episode, at, time: a.clock(at).hhmm(), mine: entry.is_some(), note, to_watch: behind.get(&id).map(|w| w.label()) };
+                let slot = Slot { show: i, episode: x.episode, at, time: a.clock(at).time(), mine: entry.is_some(), note, to_watch: behind.get(&id).map(|w| w.label()) };
                 if let Some(day) = a.days.get_mut(k) {
                     day.push(slot);
                 }
@@ -924,7 +924,7 @@ impl State {
                     episode,
                     at,
                     day,
-                    time: c.hhmm(),
+                    time: c.time(),
                     countdown: format!("in {}", airing::countdown(at - now)),
                     behind: self.to_watch_in(e, Some(show)).map_or(0, |w| w.behind),
                     estimate: self.to_watch_in(e, Some(show)).is_some_and(|w| !w.exact && w.behind > 0),
@@ -954,7 +954,7 @@ impl State {
                     } else if let Some((_, at)) = t.next(now) {
                         let c = self.airing.clock(at);
                         row.air_at = Some(at);
-                        row.air_slot = format!("{} {}", DAY_SHORT[usize::from(c.weekday)], c.hhmm());
+                        row.air_slot = format!("{} {}", DAY_SHORT[usize::from(c.weekday)], c.time());
                     }
                 }
                 row
@@ -1510,13 +1510,18 @@ fn week(s: &State) -> El {
             |s: &State, i| match s.airing.week.get(i) {
                 Some(WeekRow::Day(d)) => day_head(s, *d),
                 Some(WeekRow::Slot(d, k)) => s.airing.days[usize::from(*d)].get(*k).map_or_else(el, |sl| slot_row(s, sl)),
-                Some(WeekRow::Nothing(_)) => row().h(36.0).px(theme::PAGE_PAD).pl(theme::PAGE_PAD + 64.0).center_y().child(text("Nothing airs").font(theme::LABEL).color(PAL.faint)),
+                Some(WeekRow::Nothing(_)) => row().h(36.0).px(theme::PAGE_PAD).pl(theme::PAGE_PAD + time_w() + theme::COL_GAP).center_y().child(text("Nothing airs").font(theme::LABEL).color(PAL.faint)),
                 Some(WeekRow::UntimedHead) => head_line("No broadcast time".into(), false, Some(format!("airing on {}, no time to estimate", s.service.title()))),
                 Some(WeekRow::Untimed(k)) => s.airing.untimed.get(*k).map_or_else(el, |(j, why)| untimed_row(s, *j, why)),
                 None => el(),
             },
         ),
     )
+}
+
+/// The week's time column: "23:30", or "11:30 PM" with the 12-hour clock.
+fn time_w() -> f32 {
+    if kotora_core::time::hour12() { 74.0 } else { 50.0 }
 }
 
 fn head_line(label: String, today: bool, end: Option<String>) -> El {
@@ -1604,7 +1609,7 @@ fn slot_row(s: &State, sl: &Slot) -> El {
             tx.instant();
             s.airing_details(id);
         })
-        .child(text(sl.time.clone()).font(theme::NUM_MED).color(if sl.mine { PAL.text } else { PAL.dim }).w(50.0))
+        .child(text(sl.time.clone()).font(theme::NUM_MED).color(if sl.mine { PAL.text } else { PAL.dim }).w(time_w()))
         .child(small_cover(s, sl.show))
         .child(col().grow(1.0).min_w(0.0).gap(2.0).child(text(title.to_string()).font(theme::ROW_TITLE).color(fg).truncate()).child(info))
         .child(add_or_status(s, id, status));
@@ -1630,7 +1635,7 @@ fn untimed_row(s: &State, i: usize, why: &str) -> El {
             tx.instant();
             s.airing_details(id);
         })
-        .child(text("\u{2013}").font(theme::NUM_MED).color(PAL.faint).w(50.0))
+        .child(text("\u{2013}").font(theme::NUM_MED).color(PAL.faint).w(time_w()))
         .child(small_cover(s, i))
         .child(
             col()

@@ -1213,6 +1213,18 @@ pub const SCENES: &[Scene] = &[
         airing(s, crate::airing::View::Week);
         crate::airing::fake_schedule(s);
     }),
+    // The 12-hour clock (issue #5): the times, Today's countdowns and the season cards.
+    ("airing-week-12h", |s| {
+        s.prefs.time_format = kotora_core::config::TimeFormat::H12;
+        crate::clockfmt::apply(s.prefs.time_format);
+        airing(s, crate::airing::View::Week);
+        crate::airing::fake_schedule(s);
+    }),
+    ("airing-season-12h", |s| {
+        s.prefs.time_format = kotora_core::config::TimeFormat::H12;
+        crate::clockfmt::apply(s.prefs.time_format);
+        airing(s, crate::airing::View::Season);
+    }),
     ("airing-season", |s| airing(s, crate::airing::View::Season)),
     // The list's airing shows with the most episodes out and not watched first.
     ("airing-season-to-watch", |s| {
@@ -1368,6 +1380,12 @@ pub const SCENES: &[Scene] = &[
         crate::settings::open(s, Section::General)
     }),
     ("settings-appearance", |s| crate::settings::open(s, Section::Appearance)),
+    // Time format: the 12-hour clock picked (issue #5).
+    ("settings-appearance-12h", |s| {
+        s.prefs.time_format = kotora_core::config::TimeFormat::H12;
+        crate::clockfmt::apply(s.prefs.time_format);
+        crate::settings::open(s, Section::Appearance);
+    }),
     ("settings-account", |s| crate::settings::open(s, Section::Account)),
     // AniList is the active service: its row is signed in, MyAnimeList's offers "Use MyAnimeList".
     ("settings-account-anilist", |s| {

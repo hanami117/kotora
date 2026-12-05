@@ -86,7 +86,7 @@ impl Section {
     fn groups(self) -> Vec<(Option<&'static str>, Vec<Row>)> {
         match self {
             Section::General => vec![(Some("Startup"), vec![Row::StartAtLogin, Row::StartHidden]), (Some("On startup"), vec![Row::OpenOn, Row::StartMode]), (Some("Updates"), vec![Row::CheckUpdates, Row::CheckNow]), (Some("Discord"), vec![Row::Discord, Row::DiscordCover, Row::DiscordButtons, Row::DiscordHidePaused, Row::DiscordHideTitle, Row::DiscordStatus]), (Some("Keyboard"), vec![Row::PageKeys])],
-            Section::Appearance => vec![(None, vec![Row::Theme, Row::Titles, Row::Intro])],
+            Section::Appearance => vec![(None, vec![Row::Theme, Row::Titles, Row::TimeFormat, Row::Intro])],
             Section::Account => vec![(Some("Service"), vec![Row::Mal, Row::AniList, Row::Mirror]), (Some("Sign-in"), vec![Row::ClientId, Row::Token]), (Some("Your list"), vec![Row::Export, Row::ExportManga, Row::Import, Row::ImportManga, Row::FillVolumes])],
             Section::Detection => {
                 let mut players: Vec<Row> = Switch::here().iter().map(|sw| Row::Player(*sw)).collect();
@@ -133,6 +133,8 @@ pub enum Row {
     DiscordStatus,
     Theme,
     Titles,
+    /// 24-hour or 12-hour (AM/PM) clock.
+    TimeFormat,
     Intro,
     Mal,
     ClientId,
@@ -208,6 +210,7 @@ impl Row {
             Row::DiscordStatus => "discord-status",
             Row::Theme => "theme",
             Row::Titles => "titles",
+            Row::TimeFormat => "time-format",
             Row::Intro => "intro",
             Row::Mal => "mal",
             Row::ClientId => "client-id",
@@ -285,6 +288,7 @@ const SPECS: &[Spec] = &[
     spec(Row::DiscordStatus, Section::General, "Show in status", "What Discord shows next to the activity icon in the member list: the app name, the anime title or the episode.", "discord status show in app name anime title episode member list profile compact line"),
     spec(Row::Theme, Section::Appearance, "Theme", "System follows your desktop's light or dark setting.", "dark mode light mode night colour color appearance system"),
     spec(Row::Titles, Section::Appearance, "Titles", "Romaji, English or Japanese titles everywhere.", "title language romaji english japanese names kot"),
+    spec(Row::TimeFormat, Section::Appearance, "Time format", "24-hour or 12-hour (AM/PM) times, or as your region writes them.", "time format clock 12 hour 24 hour am pm military hours airing countdown"),
     spec(Row::Intro, Section::Appearance, "Startup animation", "Claw marks when Kotora opens.", "intro splash launch claw motion animation reduce motion"),
     spec(Row::Mal, Section::Account, "MyAnimeList", "Signed in, or Sign in. Or switch to it.", "mal myanimelist account service sign in sign out log in login logout user switch use"),
     spec(Row::ClientId, Section::Account, "Client ID", "The ID of your own MyAnimeList API app, or your own AniList API client instead of Kotora\u{2019}s. Set up again.", "client id api key apiconfig developer setup wizard set up again"),
@@ -952,6 +956,14 @@ fn row_el(s: &State, r: Row) -> El {
             "Titles",
             format!("The list, Now Playing, search, details, the queue and kot. A title {} doesn\u{2019}t have in that language shows in romaji.", s.service.title()),
             choice("set/titles", &config::TitleLang::ALL, p.titles, config::TitleLang::label, config::TitleLang::key, State::set_titles),
+        ),
+        Row::TimeFormat => line(
+            "Time format",
+            match crate::clockfmt::system_label() {
+                Some(l) => format!("Airing, Home, notes and kot. System follows your region settings (here: {l})."),
+                None => "Airing, Home, notes and kot. System follows your region settings, else 24-hour.".to_string(),
+            },
+            choice("set/time-format", &config::TimeFormat::ALL, p.time_format, config::TimeFormat::label, config::TimeFormat::key, State::set_time_format),
         ),
         Row::Intro => line(
             "Startup animation",

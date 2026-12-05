@@ -69,6 +69,7 @@ pub fn start(s: &mut State) {
     let Some(h) = s.handle.clone() else { return };
     let c = Config::load(&paths::config_file()).unwrap_or_default();
     s.prefs = Prefs::from_config(&c);
+    crate::clockfmt::start(s, h.clone());
     for w in c.warnings() {
         eprintln!("kotora: {w}");
     }

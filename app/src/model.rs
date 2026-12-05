@@ -938,7 +938,7 @@ impl State {
                 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
                 let c = self.airing.clock(t);
                 let day = kotora_core::airing::DAY_SHORT[usize::from(c.weekday % 7)];
-                format!(" (expected {day} {} {}, {})", MONTHS[(c.month as usize).clamp(1, 12) - 1], c.date, c.hhmm())
+                format!(" (expected {day} {} {}, {})", MONTHS[(c.month as usize).clamp(1, 12) - 1], c.date, c.time())
             }
             None => String::new(),
         }

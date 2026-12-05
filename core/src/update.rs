@@ -389,7 +389,7 @@ pub const CHECK_FAILED: &str = "Couldn't check for updates.";
 /// "today at 14:05", "yesterday at 09:30", "3 Nov at 18:00", "28 Dec 2025 at 18:00".
 pub fn when_label(then: &Clock, now: &Clock) -> String {
     const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    let hm = then.hhmm();
+    let hm = then.time();
     let month = MONTHS[(then.month.clamp(1, 12) - 1) as usize];
     match now.day - then.day {
         0 => format!("today at {hm}"),
