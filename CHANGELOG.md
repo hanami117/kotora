@@ -4,6 +4,8 @@ All notable changes to Kotora. Versions follow [semantic versioning](https://sem
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-05
+
 ### Added
 - **Update automatically, also when it skips episodes** ([#3](https://github.com/hanami117/kotora/issues/3)):
   Settings → Detection has a new switch under "Update automatically", off by default (`[updates] auto_skips`).
