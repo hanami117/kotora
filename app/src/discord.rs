@@ -329,6 +329,85 @@ mod tests {
         assert!(activity(&watching(true), &hide, ServiceId::Mal, 0).is_some());
     }
 
+    /// The status for an episode with the player at `position` (seconds into a 1400 s file) at
+    /// unix time `now`, as `sync` would build it from the latest report.
+    fn at(now: i64, playing: bool, position: f64, rate: f64) -> Activity {
+        let i = match watching(playing) {
+            Input::Watching { title, episode, total, media_id, cover, playing, duration, .. } => Input::Watching { title, episode, total, media_id, cover, playing, position: Some(position), duration, rate },
+            r => r,
+        };
+        activity(&i, &on(), ServiceId::AniList, now).unwrap()
+    }
+
+    /// Whether `sync` would send `b` after `a` (it skips what is the same within 3 s).
+    fn sends(a: &Activity, b: &Activity) -> bool {
+        !a.same_as(b, 3)
+    }
+
+    #[test]
+    fn play_pause_resume_seek_and_speed_keep_the_clock_right() {
+        // Plays from 300 s at t=10000.
+        let play = at(10_000, true, 300.0, 1.0);
+        assert_eq!((play.start, play.end), (Some(9_700), Some(11_100)));
+        // The clock only moves with time: the same status a minute later is not sent again.
+        let later = at(10_060, true, 360.0, 1.0);
+        assert!(!sends(&play, &later), "nothing to send while it plays on");
+
+        // Paused at 360 s (t=10060): a status with no clock, and a clear paused line.
+        let paused = at(10_060, false, 360.0, 1.0);
+        assert_eq!((paused.start, paused.end), (None, None), "no timestamps: Discord's counter stops");
+        assert_eq!(paused.state.as_deref(), Some("Episode 7 of 24 \u{b7} Paused"));
+        assert_eq!(paused.details, "Kagurabachi", "title and episode stay");
+        assert!(sends(&later, &paused));
+        let j = paused.to_json();
+        assert!(j.get("timestamps").is_none(), "{j}");
+        // Minutes later, still paused: the same status, nothing is sent.
+        assert!(!sends(&paused, &at(10_900, false, 360.0, 1.0)));
+
+        // Resumed at t=10900 from 360 s: the clock is worked out from the position now, not
+        // from before the pause.
+        let resumed = at(10_900, true, 360.0, 1.0);
+        assert_eq!((resumed.start, resumed.end), (Some(10_540), Some(11_940)));
+        assert!(sends(&paused, &resumed));
+        assert_eq!(resumed.state.as_deref(), Some("Episode 7 of 24"), "no Paused on a playing status");
+        assert!(resumed.start.unwrap() > play.start.unwrap() + 800, "not the pre-pause clock");
+
+        // A seek forward 10 min (t=10930, 390 s -> 990 s): the clock moves.
+        let seeked = at(10_930, true, 990.0, 1.0);
+        assert_eq!((seeked.start, seeked.end), (Some(9_940), Some(11_340)));
+        assert!(sends(&resumed, &seeked));
+        // A seek of a second or two is inside the tolerance (a playing file drifts that much).
+        assert!(!sends(&resumed, &at(10_930, true, 391.0, 1.0)));
+        // A seek back while paused changes nothing visible: still the paused status.
+        assert!(!sends(&paused, &at(10_950, false, 12.0, 1.0)));
+        // ...and on resume the clock is from the new position.
+        let back = at(10_960, true, 12.0, 1.0);
+        assert_eq!((back.start, back.end), (Some(10_948), Some(12_348)));
+
+        // The speed changes to 2x at 700 s (t=11000): the remaining time halves.
+        let fast = at(11_000, true, 700.0, 2.0);
+        assert_eq!((fast.start, fast.end), (Some(10_650), Some(11_350)));
+        let slow = at(11_000, true, 700.0, 1.0);
+        assert!(sends(&slow, &fast), "a rate change is a new status");
+    }
+
+    #[test]
+    fn a_pause_never_leaves_a_timer_whatever_is_known() {
+        // Paused with no position, no length: still no clock.
+        let i = match watching(false) {
+            Input::Watching { title, episode, total, media_id, cover, playing, .. } => Input::Watching { title, episode, total, media_id, cover, playing, position: None, duration: None, rate: 1.0 },
+            r => r,
+        };
+        let a = activity(&i, &on(), ServiceId::Mal, 5).unwrap();
+        assert!(a.start.is_none() && a.end.is_none());
+        // Paused five seconds in: the same.
+        assert!(at(10, false, 5.0, 1.0).to_json().get("timestamps").is_none());
+        // "Hide while paused": the status is cleared (None), and comes back on resume.
+        let hide = Opts { hide_paused: true, ..on() };
+        assert!(activity(&watching(false), &hide, ServiceId::Mal, 0).is_none());
+        assert!(activity(&watching(true), &hide, ServiceId::Mal, 0).unwrap().start.is_some());
+    }
+
     #[test]
     fn privacy_and_options() {
         let p = activity(&watching(true), &Opts { hide_title: true, ..on() }, ServiceId::Mal, 0).unwrap();

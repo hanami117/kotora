@@ -8,9 +8,12 @@
 //!
 //! [`Worker`] is the one thread, started only while the user turns the switch on. It keeps the
 //! latest wanted [`Activity`], connects when Discord is there, retries quietly every
-//! [`RETRY`] when it isn't, sends at most one update per [`MIN_GAP`] (Discord rate-limits
-//! activity updates), and clears the status when told to or at [`Worker::stop`].
+//! [`RETRY`] when it isn't, sends at most [`BURST`] updates per [`MIN_GAP`] (Discord rate-limits
+//! activity updates; a pause or a seek right after another update still goes out at once, and
+//! what comes faster than that is merged into the latest), and clears the status when told to
+//! or at [`Worker::stop`].
 
+use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -21,8 +24,13 @@ use serde_json::{Value, json};
 
 /// How often the worker looks for Discord again when it isn't running.
 pub const RETRY: Duration = Duration::from_secs(30);
-/// Discord allows about one activity update per 15 seconds.
+/// Discord allows 5 activity updates per 20 seconds. The worker keeps to [`BURST`] per
+/// `MIN_GAP`: about 4 per 20 seconds, under the limit for as long as it plays.
 pub const MIN_GAP: Duration = Duration::from_secs(15);
+/// How many updates may go out inside one [`MIN_GAP`]. More than one, so that a pause or a seek
+/// that follows another update (the start of a file, a resume) reaches Discord at once and its
+/// clock never runs on while the video is stopped.
+pub const BURST: usize = 3;
 
 /// The Discord Application ID built in (a placeholder). TODO(release): create the Application at
 /// discord.com/developers, upload the assets named in `docs/DISCORD.md`, paste its ID here.
@@ -304,12 +312,15 @@ pub struct Worker {
 #[derive(Clone, Copy)]
 pub struct Timing {
     pub retry: Duration,
+    /// The window of the rate limit...
     pub min_gap: Duration,
+    /// ...and how many updates fit in it.
+    pub burst: usize,
 }
 
 impl Default for Timing {
     fn default() -> Self {
-        Timing { retry: RETRY, min_gap: MIN_GAP }
+        Timing { retry: RETRY, min_gap: MIN_GAP, burst: BURST }
     }
 }
 
@@ -346,7 +357,8 @@ fn run(client_id: &str, mut connect: Connector, t: Timing, rx: &Receiver<Cmd>) {
     // What Discord shows now (to skip a repeat), and what is wanted.
     let mut shown: Option<Activity> = None;
     let mut want: Option<Activity> = None;
-    let mut last_set: Option<Instant> = None;
+    // When the updates inside the rate window went out (oldest first).
+    let mut sent: VecDeque<Instant> = VecDeque::new();
     let mut next_try = Instant::now();
     loop {
         // When there is something to do: connect, send the wanted status, or nothing.
@@ -370,12 +382,15 @@ fn run(client_id: &str, mut connect: Connector, t: Timing, rx: &Receiver<Cmd>) {
         }
         if let Some(c) = conn.as_mut().filter(|_| dirty) {
             // A clear is never held back; an update waits for the rate limit.
-            let ready = want.is_none() || last_set.is_none_or(|l| now.duration_since(l) >= t.min_gap);
+            while sent.front().is_some_and(|s| now.duration_since(*s) >= t.min_gap) {
+                sent.pop_front();
+            }
+            let ready = want.is_none() || sent.len() < t.burst.max(1);
             if ready {
                 match c.set(want.as_ref()) {
                     Ok(()) => {
                         shown = want.clone();
-                        last_set = Some(Instant::now());
+                        sent.push_back(Instant::now());
                     }
                     Err(_) => {
                         conn = None;
@@ -384,7 +399,10 @@ fn run(client_id: &str, mut connect: Connector, t: Timing, rx: &Receiver<Cmd>) {
                 }
                 continue;
             }
-            wait = wait.min(t.min_gap.saturating_sub(now.duration_since(last_set.unwrap_or(now))));
+            // Held back: until the oldest update leaves the window. By then `want` is the latest.
+            if let Some(oldest) = sent.front() {
+                wait = wait.min(t.min_gap.saturating_sub(now.duration_since(*oldest)));
+            }
         }
         match rx.recv_timeout(wait.max(Duration::from_millis(1))) {
             Ok(Cmd::Set(a)) => {
@@ -595,7 +613,7 @@ mod tests {
 
     #[cfg(unix)]
     fn quick() -> Timing {
-        Timing { retry: Duration::from_millis(60), min_gap: Duration::from_millis(40) }
+        Timing { retry: Duration::from_millis(60), min_gap: Duration::from_millis(40), burst: 1 }
     }
 
     #[cfg(unix)]
@@ -641,7 +659,7 @@ mod tests {
     #[test]
     fn updates_wait_for_the_rate_limit() {
         let s = fake::serve("gap");
-        let t = Timing { retry: Duration::from_millis(60), min_gap: Duration::from_millis(300) };
+        let t = Timing { retry: Duration::from_millis(60), min_gap: Duration::from_millis(300), burst: 1 };
         let w = Worker::start("1".into(), fake::connector(s.path.clone()), t);
         w.set(Some(act("Title A")));
         fake::wait_for("first", || sets(&s).len() == 1);
@@ -651,6 +669,37 @@ mod tests {
         fake::wait_for("the latest", || sets(&s).len() == 2);
         assert!(t0.elapsed() >= Duration::from_millis(200), "held back");
         assert_eq!(sets(&s)[1]["args"]["activity"]["details"], "Title C", "B was skipped");
+        w.stop(Duration::from_secs(2));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_burst_lets_a_pause_through_and_the_rest_is_merged() {
+        let s = fake::serve("burst");
+        let t = Timing { retry: Duration::from_millis(60), min_gap: Duration::from_millis(400), burst: 3 };
+        let w = Worker::start("1".into(), fake::connector(s.path.clone()), t);
+        let with = |n: &str, start: Option<i64>, end: Option<i64>| {
+            let mut a = act(n);
+            a.start = start;
+            a.end = end;
+            a
+        };
+        // Play, then pause and resume at once: three updates, none held back.
+        let t0 = Instant::now();
+        w.set(Some(with("T", Some(1000), Some(2400))));
+        fake::wait_for("play", || sets(&s).len() == 1);
+        w.set(Some(with("T", None, None)));
+        fake::wait_for("pause", || sets(&s).len() == 2);
+        w.set(Some(with("T", Some(1100), Some(2500))));
+        fake::wait_for("resume", || sets(&s).len() == 3);
+        assert!(t0.elapsed() < Duration::from_millis(300), "inside the burst: no waiting");
+        assert!(sets(&s)[1]["args"]["activity"].get("timestamps").is_none(), "the pause has no clock");
+        // A fourth and fifth inside the window: held, and only the latest goes out.
+        w.set(Some(with("T", None, None)));
+        w.set(Some(with("T", Some(1200), Some(2600))));
+        fake::wait_for("the merged one", || sets(&s).len() == 4);
+        assert!(t0.elapsed() >= Duration::from_millis(350), "held until the window moved on");
+        assert_eq!(sets(&s)[3]["args"]["activity"]["timestamps"], json!({ "start": 1200, "end": 2600 }));
         w.stop(Duration::from_secs(2));
     }
 
@@ -718,7 +767,7 @@ mod tests {
 
     #[test]
     fn nothing_listening_is_just_an_error() {
-        let c = Worker::start("1".into(), Box::new(|| Err(io::Error::new(io::ErrorKind::NotFound, "no"))), Timing { retry: Duration::from_millis(10), min_gap: Duration::from_millis(10) });
+        let c = Worker::start("1".into(), Box::new(|| Err(io::Error::new(io::ErrorKind::NotFound, "no"))), Timing { retry: Duration::from_millis(10), min_gap: Duration::from_millis(10), burst: 1 });
         c.set(Some(act("Title A")));
         std::thread::sleep(Duration::from_millis(50));
         c.stop(Duration::from_secs(1));
