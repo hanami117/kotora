@@ -1214,6 +1214,10 @@ impl State {
             self.stats_list_changed();
         }
         self.sync_tray();
+        // Discord follows what plays here too, not only in `poll`: `poll` runs once per frame, and a
+        // window that is hidden, behind the player or on another desktop gets none. A pause or a
+        // resume must not wait for one (one atomic read while Discord is off).
+        crate::discord::sync(self);
         // Publishing's worker asks nothing while the app is offline.
         self.publishing.note_offline(self.publishing_offline());
         changed

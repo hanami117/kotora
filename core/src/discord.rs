@@ -244,6 +244,11 @@ pub fn system_connector() -> Connector {
     })
 }
 
+/// `KOTORA_DISCORD_DEBUG=1`: print every status sent and Discord's answer to stderr.
+fn debug() -> bool {
+    std::env::var_os("KOTORA_DISCORD_DEBUG").is_some()
+}
+
 /// A live, handshaken connection.
 struct Conn {
     s: Box<dyn Stream>,
@@ -278,11 +283,20 @@ impl Conn {
             "args": { "pid": std::process::id(), "activity": a.map(Activity::to_json) },
             "nonce": nonce,
         });
+        if debug() {
+            eprintln!("kotora: discord: send {}", body["args"]["activity"]);
+        }
         self.s.write_all(&frame(1, &body))?;
         loop {
             let (op, v) = read_frame(&mut self.s)?;
             match op {
-                1 if v["nonce"] == nonce.as_str() => return Ok(()),
+                1 if v["nonce"] == nonce.as_str() => {
+                    // Discord answers a refused status with an ERROR event: never silent.
+                    if debug() || v["evt"] == "ERROR" {
+                        eprintln!("kotora: discord: answer {v}");
+                    }
+                    return Ok(());
+                }
                 2 => return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "Discord closed the connection")),
                 3 => self.s.write_all(&frame(4, &v))?,
                 _ => {}

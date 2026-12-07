@@ -3,7 +3,8 @@
 //! Off by default, and then nothing exists: no thread, no socket, no work in `poll` beyond one
 //! atomic read. Turned on, one worker thread (`kotora_core::discord`) talks to the Discord app on
 //! this computer; Kotora makes no connection of its own. [`sync`] runs at the end of every
-//! `poll`, builds the wanted status from Now Playing ([`Input`] → [`activity`], both pure) and
+//! `poll` and of every worker message (`State::apply`: a window with no frames still follows the
+//! player), builds the wanted status from Now Playing ([`Input`] → [`activity`], both pure) and
 //! hands it to the worker only when it changed. Quitting clears it ([`shutdown`]).
 //!
 //! The status: Watching for an episode ("Kagurabachi", "Episode 7 of 24", the player's start and end
