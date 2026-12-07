@@ -9,8 +9,10 @@
 //! Like VLC's, this source polls (the players send no events), on 127.0.0.1 only:
 //! - no MPC-HC / MPC-BE process (the process scan says so): nothing is asked at all;
 //! - the process runs but the web interface doesn't answer: one attempt every 30 s;
-//! - it answers, nothing playing or paused: every 30 s;
-//! - it plays: every 15 s (the watch hub works out the position in between).
+//! - it answers, nothing playing: every 30 s;
+//! - it plays: every 5 s, paused: every 3 s. This is local and tiny, and it is how a pause, a
+//!   resume or a seek reaches the Discord status quickly (the watch hub works out the position
+//!   in between).
 //!
 //! Field names read in MPC-HC's source (`WebClientSocket.cpp`, `OnVariables`): `file`,
 //! `filepath`, `state` (2 playing, 1 paused, 0 stopped, -1 nothing loaded), `position` and
@@ -27,7 +29,10 @@ pub const PORT: u16 = 13579;
 
 pub const WAIT_NO_ANSWER: Duration = Duration::from_secs(30);
 pub const WAIT_IDLE: Duration = Duration::from_secs(30);
-pub const WAIT_PLAYING: Duration = Duration::from_secs(15);
+/// Playing: a pause or a seek shows within this long (Discord's clock follows it).
+pub const WAIT_PLAYING: Duration = Duration::from_secs(5);
+/// Paused: a resume shows within this long.
+pub const WAIT_PAUSED: Duration = Duration::from_secs(3);
 
 pub const KEY: &str = "mpc-http";
 
@@ -141,6 +146,7 @@ pub fn run(shared: std::sync::Arc<Shared>, wake: Receiver<()>, tx: Sender<Input>
                 Got::Status(p) => {
                     let (line, led, wait) = match p.state {
                         PlayState::Playing => ("web interface: playing", Led::Playing, WAIT_PLAYING),
+                        PlayState::Paused => ("web interface: running", Led::Idle, WAIT_PAUSED),
                         _ => ("web interface: running", Led::Idle, WAIT_IDLE),
                     };
                     let _ = tx.send(status(line, led));
@@ -288,6 +294,13 @@ pub mod reg {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pause_or_resume_shows_within_seconds() {
+        assert!(WAIT_PLAYING <= Duration::from_secs(5) && WAIT_PAUSED <= Duration::from_secs(5));
+        assert!(WAIT_PLAYING >= Duration::from_secs(3) && WAIT_PAUSED >= Duration::from_secs(2), "still not a busy loop");
+        assert!(WAIT_IDLE >= Duration::from_secs(30));
+    }
 
     /// The shape of MPC-HC's `variables.html` (made-up file).
     const PLAYING: &str = r#"<!DOCTYPE html>

@@ -5,8 +5,10 @@
 //! VLC sends no events here, so this is the one source that polls `/requests/status.json`, on
 //! 127.0.0.1 only, and only while it is switched on and set up:
 //! - VLC doesn't answer (not running): one connection attempt a minute;
-//! - VLC answers, nothing playing or paused: every 30 s;
-//! - VLC plays: every 15 s (the watch hub works out the position in between).
+//! - VLC answers, nothing playing: every 30 s;
+//! - VLC plays: every 5 s, paused: every 3 s. This is local and tiny, and it is how a pause, a
+//!   resume or a seek reaches the Discord status quickly (the watch hub works out the position
+//!   in between).
 //!
 //! Field names checked against VLC 3.0's `status.json`: `state`, `time`, `length`, `position`,
 //! `rate`, `information.category.meta.filename`. (To verify on a live VLC on macOS, stage 4.)
@@ -21,7 +23,10 @@ use crate::{Led, PlayState, Playing, SourceStatus, Switch, Via};
 
 pub const WAIT_NOT_RUNNING: Duration = Duration::from_secs(60);
 pub const WAIT_IDLE: Duration = Duration::from_secs(30);
-pub const WAIT_PLAYING: Duration = Duration::from_secs(15);
+/// Playing: a pause or a seek shows within this long (Discord's clock follows it).
+pub const WAIT_PLAYING: Duration = Duration::from_secs(5);
+/// Paused: a resume shows within this long.
+pub const WAIT_PAUSED: Duration = Duration::from_secs(3);
 
 pub const KEY: &str = "vlc-http";
 
@@ -128,6 +133,7 @@ pub fn run(shared: std::sync::Arc<Shared>, wake: Receiver<()>, tx: Sender<Input>
                 Got::Status(p) => {
                     let (line, led, wait) = match p.state {
                         PlayState::Playing => ("web interface: playing", Led::Playing, WAIT_PLAYING),
+                        PlayState::Paused => ("web interface: running", Led::Idle, WAIT_PAUSED),
                         _ => ("web interface: running", Led::Idle, WAIT_IDLE),
                     };
                     let _ = tx.send(status(line, led));
@@ -192,8 +198,11 @@ mod tests {
     }
 
     #[test]
-    fn the_poll_is_slow() {
+    fn the_poll_is_slow_unless_something_is_open() {
         assert!(WAIT_NOT_RUNNING >= Duration::from_secs(60));
-        assert!(WAIT_PLAYING >= Duration::from_secs(15));
+        assert!(WAIT_IDLE >= Duration::from_secs(30));
+        // A pause or resume must reach the Discord status within a few seconds.
+        assert!(WAIT_PLAYING <= Duration::from_secs(5) && WAIT_PAUSED <= Duration::from_secs(5));
+        assert!(WAIT_PLAYING >= Duration::from_secs(3) && WAIT_PAUSED >= Duration::from_secs(2), "still not a busy loop");
     }
 }

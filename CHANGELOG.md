@@ -4,6 +4,14 @@ All notable changes to Kotora. Versions follow [semantic versioning](https://sem
 
 ## [Unreleased]
 
+### Fixed
+- **Discord: the clock kept running while the video was paused.** The pause now reaches Discord within a few
+  seconds, as "Episode 7 of 24 · Paused" with no clock, and the resume and a seek set the clock again from where the
+  player is. Two causes: VLC's and MPC's web interfaces were read every 15 s while playing and every 30 s while
+  paused (now 5 s and 3 s, on this computer only), and Kotora held a status back for up to 15 s after the last one
+  (now up to three updates per 15 s go out at once, and anything faster is merged into the latest, under Discord's
+  limit). mpv, IINA and MPRIS players were already reported at once.
+
 ## [0.6.0] - 2026-12-05
 
 ### Added
