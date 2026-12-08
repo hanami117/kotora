@@ -8,6 +8,9 @@
 //! Then anime-relations may move the episode to another anime ("Season 2 - 15" is "Part 2",
 //! episode 2). The rules are read once, at the first file; a newer copy is downloaded from GitHub
 //! on a short thread at most once a week (not offline, `[recognition] relations_download`).
+//! With no rule for an episode past the entry's count, the franchise's chain may place it
+//! ("Show - 22" is Part 2, episode 9): fetched from AniList's public data on this thread when
+//! needed (not offline), kept in the store (`recognize::chain`).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -15,6 +18,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 
 use kotora_core::config::{self, Config};
 use kotora_core::paths;
+use kotora_core::recognize::chain::{self, Chains as Chain};
 use kotora_core::recognize::relations::{self, Relations};
 use kotora_core::recognize::{self, Found, Parsed};
 use kotora_core::store::Store;
@@ -153,7 +157,7 @@ struct Current {
 
 /// The rules: read at the first file (the newer of the downloaded and the built-in copy), and a
 /// download started then when one is due.
-fn rules<'a>(rel: &'a mut Option<Relations>, tx: &Sender<In>, download: bool) -> &'a Relations {
+fn rules<'a>(rel: &'a mut Option<Relations>, tx: &Sender<In>, download: bool) -> &'a mut Relations {
     let r = rel.get_or_insert_with(|| {
         let dir = paths::cache_dir();
         if download && !paths::offline_forced() && relations::due(&dir, now_unix().max(0) as u64) {
@@ -224,7 +228,15 @@ fn run(h: &Handle, rx: &Receiver<In>, tx: &Sender<In>, download: bool) {
                     let items = open(&mut store).and_then(|st| st.load_list(crate::account::name()).ok()).unwrap_or_default();
                     if let Some(p) = &mut c.parsed {
                         p.episode = c.file_episode;
-                        c.found = recognize::redirect(found, p, &items, rules(&mut rel, tx, download));
+                        p.overall = None;
+                        let r = rules(&mut rel, tx, download);
+                        if let Some(st) = open(&mut store) {
+                            r.chains = Chain::load(st);
+                            if let Some(id) = recognize::chain_wanted(&found, c.file_episode, &items, r) {
+                                fetch_chain(st, r, id);
+                            }
+                        }
+                        c.found = recognize::redirect(found, p, &items, r);
                     }
                 }
             }
@@ -243,7 +255,7 @@ fn open(store: &mut Option<Store>) -> Option<&mut Store> {
     store.as_mut()
 }
 
-fn recognise(store: &mut Option<Store>, file: &str, rel: &Relations) -> Current {
+fn recognise(store: &mut Option<Store>, file: &str, rel: &mut Relations) -> Current {
     let nothing = |parsed: Option<Parsed>| Current {
         file: file.to_string(),
         file_episode: parsed.as_ref().and_then(|p| p.episode),
@@ -258,26 +270,47 @@ fn recognise(store: &mut Option<Store>, file: &str, rel: &Relations) -> Current 
     let file_episode = parsed.episode;
     let Some(st) = open(store) else { return nothing(Some(parsed)) };
     let items = st.load_list(crate::account::name()).unwrap_or_default();
+    // The kept chains (the library's worker may have added some).
+    rel.chains = Chain::load(st);
     let key = parsed.key();
     let cached = st.recognition(crate::account::name(), &key).ok().flatten();
     let candidates = recognize::candidates(&parsed, &items).into_iter().take(8).map(|c| (c.media_id, c.title)).collect();
     // A pick `on_list` passed over (another season than the file's): the search may beat it.
     let pick = cached.as_ref().filter(|(id, src, _)| src == "user" && items.iter().any(|it| it.media.id == *id)).map(|(id, _, _)| *id);
-    let found = match recognize::on_list(&parsed, &items, &cached, rel) {
+    let mut found = match recognize::on_list(&parsed, &items, &cached, rel) {
         Some(f) => f,
-        None => match cached_search(cached, &items) {
+        None => match cached_search(cached.clone(), &items) {
             Some(f) => f,
             None => search(st, &parsed, &items, &key, pick),
         },
     };
+    // An episode past the entry's count that no rule moves: its franchise's chain may place it
+    // (and make a list match sure). A search's answer is not asked again.
+    if let Some(id) = recognize::chain_wanted(&found, file_episode, &items, rel)
+        && fetch_chain(st, rel, id)
+        && let Some(f) = recognize::on_list(&parsed, &items, &cached, rel)
+    {
+        found = f;
+    }
     let before = found.clone();
     let found = recognize::redirect(found, &mut parsed, &items, rel);
-    let relation = relation_reason(&before, &found, file_episode, parsed.episode, &items);
+    let relation = relation_reason(&before, &found, file_episode, parsed.episode, &items).map(|r| Relation { absolute: parsed.overall.is_some(), ..r });
     let (cover_url, alt_titles) = match &found {
         Found::NotOnList { media_id, .. } => not_on_list_details(st, *media_id),
         _ => (None, AltTitles::default()),
     };
     Current { file: file.to_string(), parsed: Some(parsed), found, candidates, cover_url, alt_titles, file_episode, relation }
+}
+
+/// Fetches what the chain of list entry `id` misses (AniList's public data, the app's AniList
+/// budget; not offline). True when anything new came.
+fn fetch_chain(st: &Store, rel: &mut Relations, id: u32) -> bool {
+    if paths::offline_forced() {
+        return false;
+    }
+    let mut client = kotora_core::anilist::Client::new(kotora_core::mal::UreqTransport::default());
+    let anilist = rel.anilist;
+    chain::ensure(st, &mut rel.chains, id, anilist, now_unix(), &mut |q| client.chain_link(q))
 }
 
 /// Why the file is an anime that isn't on the list, when anime-relations moved it there (a list
@@ -295,7 +328,7 @@ fn relation_reason(before: &Found, after: &Found, file_ep: Option<u32>, ep: Opti
     if from == *to && file_ep == ep {
         return None;
     }
-    Some(Relation { file_ep, from_id: from, from_title, ep })
+    Some(Relation { file_ep, from_id: from, from_title, ep, absolute: false })
 }
 
 /// The cover and the other titles of an anime that isn't on the list: from its saved details,
@@ -389,7 +422,7 @@ mod tests {
         let list = Found::List { media_id: 31240, sure: true, why: "same title in your list".into() };
         let off = Found::NotOnList { media_id: 42203, title: "Re:Zero 2nd Season Part 2".into() };
         let why = relation_reason(&list, &off, Some(15), Some(2), &[]).unwrap();
-        assert_eq!(why, Relation { file_ep: 15, from_id: 31240, from_title: None, ep: 2 });
+        assert_eq!(why, Relation { file_ep: 15, from_id: 31240, from_title: None, ep: 2, absolute: false });
         // Found by a search and not moved: no reason line.
         assert_eq!(relation_reason(&off, &off, Some(2), Some(2), &[]), None);
         assert_eq!(relation_reason(&list, &list, Some(15), Some(2), &[]), None, "a list match says it in `why`");

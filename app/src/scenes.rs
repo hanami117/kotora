@@ -989,11 +989,22 @@ pub const SCENES: &[Scene] = &[
         playing_file(s, "[Hoshi] Velvet Orchard Chronicle S2 - 15 (1080p).mkv");
         if let Some(n) = &mut s.now {
             n.found = Found::NotOnList { media_id: 9002, title: "Velvet Orchard Chronicle 2nd Season Part 2".into() };
-            n.relation = Some(crate::now::Relation { file_ep: 15, from_id: 9003, from_title: Some("Velvet Orchard Chronicle 2nd Season".into()), ep: 2 });
+            n.relation = Some(crate::now::Relation { file_ep: 15, from_id: 9003, from_title: Some("Velvet Orchard Chronicle 2nd Season".into()), ep: 2, absolute: false });
             if let Some(p) = &mut n.parsed {
                 p.episode = Some(2);
             }
         }
+        s.go(Page::NowPlaying);
+    }),
+    // A file numbered across cours ("- 22"): Part 1 has 13, so Part 2 (on the list, 11
+    // episodes) episode 9, as the franchise's chain on AniList says (issue #7).
+    ("now-playing-absolute", |s| {
+        absolute(s);
+        s.go(Page::NowPlaying);
+    }),
+    ("now-playing-absolute-offer", |s| {
+        absolute(s);
+        reached(s);
         s.go(Page::NowPlaying);
     }),
     // Nothing on the list, nothing found.
@@ -1915,7 +1926,7 @@ pub const SCENES: &[Scene] = &[
         if let Some(n) = &mut s.now {
             n.found = Found::NotOnList { media_id: 9002, title: "Velvet Orchard Chronicle 2nd Season Part 2".into() };
             n.alt_titles = crate::now::AltTitles { en: Some("Velvet Orchard Chronicle Season 2 Part 2".into()), ja: Some("ベルベット果樹園年代記 第2期 後半".into()) };
-            n.relation = Some(crate::now::Relation { file_ep: 15, from_id: 9003, from_title: Some("Velvet Orchard Chronicle 2nd Season".into()), ep: 2 });
+            n.relation = Some(crate::now::Relation { file_ep: 15, from_id: 9003, from_title: Some("Velvet Orchard Chronicle 2nd Season".into()), ep: 2, absolute: false });
             if let Some(p) = &mut n.parsed {
                 p.episode = Some(2);
             }
@@ -2422,6 +2433,26 @@ fn reading(s: &mut State, file: &str, page: i64) {
     crate::manga::fake(s);
     s.now = None;
     crate::reading::fake(s, file, page);
+}
+
+/// "Show - 22" recognised as Part 2, episode 9 (22 overall), Part 2 on the list as Watching.
+fn absolute(s: &mut State) {
+    let mut e = s.entries[0].clone();
+    e.id = 9100;
+    e.title = "Lanterns of Kirigaoka Part 2".into();
+    e.episodes = Some(11);
+    e.progress = 0;
+    e.status = Status::Watching;
+    e.rewatching = false;
+    s.entries.push(e);
+    playing_file(s, "[Hoshi] Lanterns of Kirigaoka - 22 (1080p) [A1B2C3D4].mkv");
+    if let Some(n) = &mut s.now {
+        n.found = Found::List { media_id: 9100, sure: true, why: "mapped from absolute numbering: episode 22 overall is episode 9 of Part 2".into() };
+        if let Some(p) = &mut n.parsed {
+            p.episode = Some(9);
+            p.overall = Some(22);
+        }
+    }
 }
 
 fn unsure(s: &mut State) {

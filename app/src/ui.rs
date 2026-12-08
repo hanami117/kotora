@@ -346,11 +346,7 @@ fn now_mini(s: &State, now: &Now, tall: bool) -> El {
     let (id, title) = now_title(s, now);
     let url = now_cover_url(s, now);
     let entry = now.media_id().and_then(|id| s.entries.iter().find(|e| e.id == id));
-    let episode = match (now.episode(), entry.and_then(|e| e.episodes)) {
-        (Some(ep), Some(total)) => format!("Episode {ep} of {total}"),
-        (Some(ep), None) => format!("Episode {ep}"),
-        _ => String::new(),
-    };
+    let episode = now.episode_text(entry.and_then(|e| e.episodes));
     let player = if now.playing {
         now.player.clone()
     } else if now.gone {
@@ -2225,10 +2221,9 @@ fn now_card(s: &State, n: &Now, size: [f32; 2]) -> El {
     let url = now_cover_url(s, n);
     let entry = n.media_id().and_then(|id| s.entries.iter().find(|e| e.id == id));
     let mut sub = Vec::new();
-    match (n.episode(), entry.and_then(|e| e.episodes)) {
-        (Some(ep), Some(total)) => sub.push(format!("Episode {ep} of {total}")),
-        (Some(ep), None) => sub.push(format!("Episode {ep}")),
-        _ => {}
+    let episode = n.episode_text(entry.and_then(|e| e.episodes));
+    if !episode.is_empty() {
+        sub.push(episode);
     }
     if let Some(e) = entry
         && !e.kind.is_empty()
@@ -2353,7 +2348,12 @@ fn now_facts(s: &State, n: &Now) -> El {
     );
     if let Some(p) = &n.parsed {
         facts = facts.child(kv("Parsed title", text(p.title.clone()).font(theme::BODY).color(PAL.text).wrap()));
-        facts = facts.child(kv("Episode", text(p.episode.map_or("–".into(), |e| e.to_string())).font(theme::LABEL_NUM).color(PAL.text)));
+        let ep = match (p.episode, n.overall()) {
+            (Some(e), Some(o)) => format!("{e} ({o} overall)"),
+            (Some(e), None) => e.to_string(),
+            (None, _) => "–".into(),
+        };
+        facts = facts.child(kv("Episode", text(ep).font(theme::LABEL_NUM).color(PAL.text)));
         if let Some(season) = p.season {
             facts = facts.child(kv("Season", text(season.to_string()).font(theme::LABEL_NUM).color(PAL.text)));
         }

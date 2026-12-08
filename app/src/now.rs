@@ -128,6 +128,8 @@ pub struct Relation {
     pub from_id: u32,
     pub from_title: Option<String>,
     pub ep: u32,
+    /// Moved by the franchise's chain (absolute numbering), not by an anime-relations rule.
+    pub absolute: bool,
 }
 
 /// Settings → Updates and Players, as `config.toml` has them.
@@ -347,6 +349,19 @@ impl Now {
 
     pub fn episode(&self) -> Option<u32> {
         self.parsed.as_ref().and_then(|p| p.episode)
+    }
+
+    /// The file's own number when it counts across seasons and `episode` is the entry's.
+    pub fn overall(&self) -> Option<u32> {
+        self.parsed.as_ref().and_then(|p| p.overall).filter(|o| Some(*o) != self.episode())
+    }
+
+    /// "Episode 9 of 11 (22 overall)", "Episode 9", or empty.
+    pub fn episode_text(&self, total: Option<u32>) -> String {
+        let Some(ep) = self.episode() else { return String::new() };
+        let of = total.map(|t| format!(" of {t}")).unwrap_or_default();
+        let overall = self.overall().map(|o| format!(" ({o} overall)")).unwrap_or_default();
+        format!("Episode {ep}{of}{overall}")
     }
 }
 
@@ -725,6 +740,9 @@ impl State {
             .map(|e| e.title.clone())
             .or_else(|| r.from_title.clone())
             .unwrap_or_else(|| "the file's anime".into());
+        if r.absolute {
+            return Some(format!("episode {} of {from} is episode {} of {to} (mapped from absolute numbering)", r.file_ep, r.ep));
+        }
         Some(format!("episode {} of {from} is episode {} of {to} (anime-relations)", r.file_ep, r.ep))
     }
 
@@ -754,6 +772,7 @@ impl State {
             percent: n.fraction().map(|f| (f * 100.0).round() as u8),
             title,
             episode: n.episode(),
+            overall: n.overall(),
             matched,
             offer: if n.recorded.is_some() { None } else { self.offer().map(|(_, ep)| ep) },
             note: if n.recorded.is_some() { None } else { self.offer_note().map(|t| format!("{t}: Kotora asks before it records.")) },

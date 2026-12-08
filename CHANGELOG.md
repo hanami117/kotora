@@ -14,6 +14,19 @@ All notable changes to Kotora. Versions follow [semantic versioning](https://sem
   faster is merged into the latest, under Discord's limit). Paused, the status now shows the clock stopped at
   the position ("0:19 ━━ 0:19") instead of no times, which Discord counted up from the pause. Set `KOTORA_DISCORD_DEBUG=1` to print what is sent
   to Discord and what it answers.
+- **Episodes numbered across seasons** ([#7](https://github.com/hanami117/kotora/issues/7)): some releases number
+  a show on from its first season, so "Show - 22" is episode 9 of "Show Part 2" when Part 1 had 13. Kotora used to
+  match Part 2 and ask about "episode 22 of 11". When anime-relations has no rule for the show (a rule still
+  wins), Kotora now follows the franchise's seasons on AniList (prequels and sequels, TV and ONA only: movies,
+  OVAs, specials and recaps between seasons don't count), adds up their episodes and offers the right entry and
+  episode: Now Playing says "Episode 9 of 11 (22 overall)" and why ("mapped from absolute numbering"), and so does
+  `kot now`. It works the other way too (a file of Part 1 past its count moves on to Part 2), across three seasons
+  or more, and for MyAnimeList lists (by MyAnimeList id). An airing season with no episode count yet counts up to
+  its next episode; any other unknown count leaves the match unsure, as before. The library folders get the same
+  mapping. The seasons are AniList's public data, asked only for a file past its entry's count and kept for a
+  while (a day for an airing show, a month for a finished one), within the app's AniList budget.
+- **Library folders with an AniList list** used anime-relations rules with MyAnimeList ids; they now use the
+  list's own ids, like the player's recognition.
 
 ## [0.6.0] - 2026-12-05
 

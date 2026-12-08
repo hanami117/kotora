@@ -325,3 +325,126 @@ fn a_half_episode_is_not_read_as_its_decimal() {
     assert_eq!(last_number("E07"), Some(7));
     assert_eq!(last_number("v2"), Some(2));
 }
+
+// ------------------------------------------------------------------ absolute numbering (chain)
+
+/// Part 1 (AniList 1001, 13 episodes) and Part 2 (1002, 11), kept as fetched; AniList ids.
+fn cours_rel() -> Relations {
+    use chain::{Edge, Link};
+    let link = |id: u32, title: &str, eps: u32, pre: Option<u32>, seq: Option<u32>| Link {
+        anilist: id,
+        mal: Some(id - 500),
+        title: title.into(),
+        format: "TV".into(),
+        episodes: Some(eps),
+        prequels: pre.map(|id| Edge { id, format: "TV".into() }).into_iter().collect(),
+        sequels: seq.map(|id| Edge { id, format: "TV".into() }).into_iter().collect(),
+        at: 1_800_000_000,
+        ..Default::default()
+    };
+    let mut rel = Relations::default();
+    rel.anilist = true;
+    rel.chains.insert(link(1001, "Lanterns of Kirigaoka", 13, None, Some(1002)));
+    rel.chains.insert(link(1002, "Lanterns of Kirigaoka Part 2", 11, Some(1001), None));
+    rel
+}
+
+fn part2(progress: u32) -> ListItem {
+    let mut it = item(1002, "Lanterns of Kirigaoka Part 2", Status::Watching, progress, 0);
+    it.media.episodes = Some(11);
+    it
+}
+
+fn recognise(file: &str, items: &[ListItem], rel: &Relations) -> (Found, Parsed) {
+    let mut p = parse(file).unwrap();
+    let found = on_list(&p, items, &None, rel).unwrap_or(Found::Nothing);
+    let found = redirect(found, &mut p, items, rel);
+    (found, p)
+}
+
+#[test]
+fn issue_7_absolute_22_is_part_2_episode_9_and_sure() {
+    let items = [part2(0)];
+    let (found, p) = recognise("/v/[Hoshi] Lanterns of Kirigaoka - 22 (1080p) [A1B2C3D4].mkv", &items, &cours_rel());
+    let Found::List { media_id, sure, why } = found else { panic!("{found:?}") };
+    assert_eq!((media_id, sure), (1002, true));
+    assert_eq!(why, "mapped from absolute numbering: episode 22 overall is episode 9 of Part 2");
+    assert_eq!((p.episode, p.overall), (Some(9), Some(22)));
+    // The offer is Part 2's episode 9.
+    assert_eq!(offer(&items[0], p.episode), Some(9));
+}
+
+#[test]
+fn without_the_chain_it_still_asks() {
+    let items = [part2(0)];
+    let (found, p) = recognise("/v/[Hoshi] Lanterns of Kirigaoka - 22 (1080p).mkv", &items, &Relations::default());
+    assert_eq!(found, Found::List { media_id: 1002, sure: false, why: "episode 22 is past its 11".into() });
+    assert_eq!((p.episode, p.overall), (Some(22), None));
+}
+
+#[test]
+fn part_1_on_the_list_moves_on_to_part_2() {
+    let mut p1 = item(1001, "Lanterns of Kirigaoka", Status::Completed, 13, 0);
+    p1.media.episodes = Some(13);
+    // Both on the list: Part 2, episode 9, sure.
+    let (found, p) = recognise("/v/[Hoshi] Lanterns of Kirigaoka - 22 (1080p).mkv", &[p1.clone(), part2(8)], &cours_rel());
+    assert!(matches!(found, Found::List { media_id: 1002, sure: true, .. }), "{found:?}");
+    assert_eq!(p.episode, Some(9));
+    // Only Part 1 on the list: Part 2 is the anime, not on the list.
+    let (found, p) = recognise("/v/[Hoshi] Lanterns of Kirigaoka - 22 (1080p).mkv", &[p1], &cours_rel());
+    assert_eq!(found, Found::NotOnList { media_id: 1002, title: "Lanterns of Kirigaoka Part 2".into() });
+    assert_eq!((p.episode, p.overall), (Some(9), Some(22)));
+}
+
+#[test]
+fn an_episode_within_the_count_is_left_alone() {
+    let (found, p) = recognise("/v/[Hoshi] Lanterns of Kirigaoka Part 2 - 09 (1080p).mkv", &[part2(8)], &cours_rel());
+    assert_eq!(found, Found::List { media_id: 1002, sure: true, why: "same title in your list".into() });
+    assert_eq!((p.episode, p.overall), (Some(9), None));
+}
+
+#[test]
+fn an_anime_relations_rule_wins_over_the_chain() {
+    // A (made-up) rule says episodes 14-24 of Part 2's id are episodes 1-11 of another entry.
+    let mut rel = Relations::parse("::meta\n- version: 1.3.0\n\n::rules\n- 502|?|1002:14-24 -> 503|?|1003:1-11\n").unwrap();
+    rel.anilist = true;
+    rel.chains = cours_rel().chains;
+    let mut other = item(1003, "Lanterns of Kirigaoka Final", Status::Watching, 0, 0);
+    other.media.episodes = Some(11);
+    let (found, p) = recognise("/v/[Hoshi] Lanterns of Kirigaoka Part 2 - 22 (1080p).mkv", &[part2(0), other], &rel);
+    assert!(matches!(found, Found::List { media_id: 1003, .. }), "{found:?}");
+    assert_eq!((p.episode, p.overall), (Some(9), None));
+}
+
+#[test]
+fn a_close_title_stays_unsure_with_the_chain() {
+    // Close, not the title: placed, but still asks.
+    let file = "/v/[Hoshi] Lanterns of Kirigaoko Pt 2 - 22 (1080p).mkv";
+    let score = candidates(&parse(file).unwrap(), &[part2(0)])[0].score;
+    assert!((UNSURE_AT..0.9).contains(&score), "{score}");
+    let (found, p) = recognise(file, &[part2(0)], &cours_rel());
+    let Found::List { media_id, sure, why } = found else { panic!("{found:?}") };
+    assert_eq!((media_id, sure, p.episode), (1002, false, Some(9)));
+    assert!(why.starts_with("close to a title") && why.contains("absolute numbering"), "{why}");
+}
+
+#[test]
+fn a_users_pick_moves_too() {
+    let mut p = parse("/v/Kirigaoka Lanterns - 22.mkv").unwrap();
+    let found = redirect(Found::List { media_id: 1002, sure: true, why: "you picked it".into() }, &mut p, &[part2(0)], &cours_rel());
+    assert_eq!(found, Found::List { media_id: 1002, sure: true, why: "you picked it; mapped from absolute numbering: episode 22 overall is episode 9 of Part 2".into() });
+    assert_eq!(p.episode, Some(9));
+}
+
+#[test]
+fn the_chain_is_wanted_only_past_the_count_and_without_a_rule() {
+    let items = [part2(0)];
+    let f = Found::List { media_id: 1002, sure: false, why: String::new() };
+    let rel = Relations::default();
+    assert_eq!(chain_wanted(&f, Some(22), &items, &rel), Some(1002));
+    assert_eq!(chain_wanted(&f, Some(11), &items, &rel), None);
+    assert_eq!(chain_wanted(&Found::Nothing, Some(22), &items, &rel), None);
+    let mut rule = Relations::parse("::meta\n- version: 1.3.0\n\n::rules\n- 502|?|1002:14-24 -> 503|?|1003:1-11\n").unwrap();
+    rule.anilist = true;
+    assert_eq!(chain_wanted(&f, Some(22), &items, &rule), None);
+}

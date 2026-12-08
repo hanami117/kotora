@@ -447,6 +447,10 @@ pub struct NowInfo {
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub episode: Option<u32>,
+    /// The file's own number when it counts across seasons and `episode` is the entry's
+    /// ("Show - 22" is Part 2, episode 9).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overall: Option<u32>,
     /// "In your list (Watching), sure: …", "Not on your list: …".
     pub matched: String,
     /// The episode Update would record.

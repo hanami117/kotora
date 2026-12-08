@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use kotora_core::config::{self, Config};
 use kotora_core::library::{self as lib, Index, Next};
-use kotora_core::recognize::relations;
+use kotora_core::recognize::{chain, relations};
 use kotora_core::store::Store;
 use kotora_core::{Status, paths};
 use rune::{El, TextEdit, TextStyle, Tx, col, el, icon, row, text, text_input};
@@ -192,9 +192,25 @@ fn pass(st: &mut Store, folders: &[String], walk: bool) -> (Vec<Folder>, Index) 
     }
     let rows = lib::load_all(st).unwrap_or_default();
     let items = st.load_list(crate::account::name()).unwrap_or_default();
-    let rel = relations::load(&paths::cache_dir());
+    let mut rel = relations::load(&paths::cache_dir());
+    // The ids of the active service, as the player's recognition has them.
+    rel.anilist = crate::account::active() == kotora_core::service::ServiceId::AniList;
+    rel.chains = chain::Chains::load(st);
     let cached = |key: &str| st.recognition(crate::account::name(), key).ok().flatten();
-    (shown, Index::build(&rows, &items, &cached, &rel))
+    let mut idx = Index::build(&rows, &items, &cached, &rel);
+    // Files past an entry's count that no rule moves: the franchise's chain may place them
+    // (AniList's public data, not offline, a few entries at most per pass).
+    if !idx.chains_wanted.is_empty() && !paths::offline_forced() {
+        let mut client = kotora_core::anilist::Client::new(kotora_core::mal::UreqTransport::default());
+        let mut changed = false;
+        for id in idx.chains_wanted.iter().take(4) {
+            changed |= chain::ensure(st, &mut rel.chains, *id, rel.anilist, kotora_core::time::now_unix(), &mut |q| client.chain_link(q));
+        }
+        if changed {
+            idx = Index::build(&rows, &items, &cached, &rel);
+        }
+    }
+    (shown, idx)
 }
 
 /// The list changed (a sync, an add) or a pick was made: match the files again.

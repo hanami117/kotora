@@ -16,10 +16,14 @@
 //! 5. anime-relations ([`redirect`], [`relations`]): an episode numbered on past a season's end
 //!    ("Season 2 - 15") moves to the anime it belongs to ("2nd Season Part 2", episode 2), as in
 //!    Taiga.
+//! 6. With no rule, the franchise's chain ([`chain`]): an episode past the entry's count numbered
+//!    from the first season ("Show - 22" with Part 1 of 13) moves to the entry it falls in
+//!    ("Part 2", episode 9). `Parsed::overall` keeps the file's number.
 //!
 //! [`offer`] then says which episode to offer, if any (never at or below the progress, unless
 //! rewatching).
 
+pub mod chain;
 pub mod relations;
 
 use anitomy_ng::{ElementKind, Options};
@@ -38,6 +42,9 @@ pub struct Parsed {
     pub season: Option<u32>,
     pub group: Option<String>,
     pub resolution: Option<String>,
+    /// The file's own episode number when it counts across seasons ([`chain`]): `episode` is
+    /// then the entry's ("Episode 9 of 11 (22 overall)").
+    pub overall: Option<u32>,
 }
 
 impl Parsed {
@@ -80,6 +87,7 @@ fn parse_name(name: &str) -> Parsed {
         season: first(ElementKind::Season).and_then(|s| last_number(&s)),
         group: first(ElementKind::ReleaseGroup),
         resolution: first(ElementKind::VideoResolution),
+        overall: None,
     }
 }
 
@@ -364,14 +372,28 @@ pub fn on_list(p: &Parsed, items: &[ListItem], cached: &Cached, rel: &Relations)
     if let Some((_, t)) = passed_over {
         why = format!("{why}; your earlier pick, {t}, is another season");
     }
-    // An episode past the count: a different season or numbering, so ask.
+    // An episode past the count: a different season or numbering, so ask. Unless the
+    // franchise's chain places it ([`redirect`] moves it): sure then for a title that matches
+    // by its start or whole, when every count on the way is known.
     let item = items.iter().find(|it| it.media.id == best.media_id)?;
-    if let (Some(ep), Some(n)) = (p.episode, item.media.episodes)
-        && ep > n
-        && rel.redirect(best.media_id, ep).is_none()
-    {
-        sure = false;
-        why = format!("episode {ep} is past its {n}");
+    let no_rule = |ep| rel.redirect(best.media_id, ep).is_none();
+    match p.episode.filter(|ep| no_rule(*ep)).and_then(|ep| absolute(p, best.media_id, ep, rel)) {
+        Some(a) if a.sure => {
+            let tied_in_chain = c.iter().filter(|x| x.score >= best.score).all(|x| x.media_id == best.media_id || x.media_id == a.to);
+            if best.score >= CHAIN_SURE && (ties == 1 || tied_in_chain) {
+                sure = true;
+            }
+        }
+        Some(_) => sure = false,
+        None => {
+            if let (Some(ep), Some(n)) = (p.episode, item.media.episodes)
+                && ep > n
+                && no_rule(ep)
+            {
+                sure = false;
+                why = format!("episode {ep} is past its {n}");
+            }
+        }
     }
     Some(Found::List { media_id: best.media_id, sure, why })
 }
@@ -423,6 +445,31 @@ fn short_title<'a>(from: &str, to: &'a str) -> &'a str {
     }
 }
 
+/// A title match good enough for a chain that places the episode to make it sure: the whole
+/// title, or the series by its start ("Show" for "Show Part 2").
+const CHAIN_SURE: f32 = 0.9;
+
+/// Step 6's lookup: where episode `ep` of `media_id` lands in the kept chain. A file that names
+/// a season > 1 numbers on from that season, not from the first.
+fn absolute(p: &Parsed, media_id: u32, ep: u32, rel: &Relations) -> Option<chain::Absolute> {
+    rel.chains.absolute(media_id, ep, rel.anilist, file_season(p).is_some_and(|s| s > 1))
+}
+
+/// The list entry (active service's id) whose chain the app should fetch for this file: the
+/// match is on the list, the file's episode is past its count (or past the next airing one), no
+/// anime-relations rule moves it, and the kept chain can't place it yet. `None`: nothing to ask.
+pub fn chain_wanted(found: &Found, file_episode: Option<u32>, items: &[ListItem], rel: &Relations) -> Option<u32> {
+    let Found::List { media_id, .. } = found else { return None };
+    let ep = file_episode?;
+    let m = &items.iter().find(|it| it.media.id == *media_id)?.media;
+    let past = match (m.episodes, m.next_airing) {
+        (Some(n), _) => ep > n,
+        (None, Some(next)) => ep > next.episode,
+        (None, None) => false,
+    };
+    (past && rel.redirect(*media_id, ep).is_none()).then_some(*media_id)
+}
+
 /// Step 5: anime-relations. When a rule moves the parsed episode of the found anime, the
 /// destination and its episode replace them (`parsed.episode` too, so the offer follows) and
 /// `why` says so: "episode 15 of Re:Zero … 2nd Season is episode 2 of Part 2". A destination on
@@ -435,7 +482,7 @@ pub fn redirect(found: Found, parsed: &mut Parsed, items: &[ListItem], rel: &Rel
         Found::NotOnList { media_id, title } => (*media_id, false, None, Some(title.as_str())),
         _ => return found,
     };
-    let Some(r) = rel.redirect(from, ep) else { return found };
+    let Some(r) = rel.redirect(from, ep) else { return by_chain(found, parsed, items, rel) };
     let title_of = |id: u32| items.iter().find(|it| it.media.id == id).map(|it| it.media.title.clone());
     let from_title = title_of(from).or(title_before.map(str::to_string)).or(r.from_title.clone()).unwrap_or_else(|| "this anime".into());
     let to_item = items.iter().find(|it| it.media.id == r.to);
@@ -456,6 +503,46 @@ pub fn redirect(found: Found, parsed: &mut Parsed, items: &[ListItem], rel: &Rel
             Found::List { media_id: r.to, sure, why }
         }
         None => Found::NotOnList { media_id: r.to, title: to_title },
+    }
+}
+
+/// Step 6: with no anime-relations rule, the franchise's chain moves an episode past the
+/// entry's count to the entry it falls in ("Show - 22": Part 1 has 13, so Part 2 episode 9).
+/// `parsed.episode` becomes the entry's and `parsed.overall` keeps the file's; `why` says so. As
+/// sure as before, and never surer than the chain.
+fn by_chain(found: Found, parsed: &mut Parsed, items: &[ListItem], rel: &Relations) -> Found {
+    let Some(ep) = parsed.episode else { return found };
+    let (from, sure, why_before, title_before) = match &found {
+        Found::List { media_id, sure, why } => (*media_id, *sure, Some(why.clone()), None),
+        Found::NotOnList { media_id, title } => (*media_id, false, None, Some(title.clone())),
+        _ => return found,
+    };
+    let Some(a) = absolute(parsed, from, ep, rel) else { return found };
+    let title_of = |id: u32| items.iter().find(|it| it.media.id == id).map(|it| it.media.title.clone());
+    let from_title = title_of(from).or(title_before).unwrap_or_else(|| "this anime".into());
+    let to_title = title_of(a.to).unwrap_or_else(|| a.to_title.clone());
+    // "Part 2": what the destination adds to the matched title, else to the first season's.
+    let by_match = short_title(&from_title, &to_title);
+    let to_short = if a.to != from && by_match != to_title { by_match } else { short_title(&a.first_title, &a.to_title) };
+    let mut because = if a.from_match {
+        format!("episode {ep} of {from_title} is episode {} of {to_short} (numbered on from season to season)", a.episode)
+    } else {
+        format!("mapped from absolute numbering: episode {ep} overall is episode {} of {to_short}", a.episode)
+    };
+    if !a.sure {
+        because.push_str(if a.count_unknown { ", but its episode count isn't known yet" } else { ", but it hasn't aired that far yet" });
+    }
+    parsed.episode = Some(a.episode);
+    parsed.overall = Some(ep);
+    if items.iter().any(|it| it.media.id == a.to) {
+        let why = match why_before {
+            // Keep a user's pick, and what made a title match unsure ("close to a title").
+            Some(w) if w.starts_with("you picked it") || (!sure && !w.starts_with("episode ")) => format!("{w}; {because}"),
+            _ => because,
+        };
+        Found::List { media_id: a.to, sure: sure && a.sure, why }
+    } else {
+        Found::NotOnList { media_id: a.to, title: to_title }
     }
 }
 

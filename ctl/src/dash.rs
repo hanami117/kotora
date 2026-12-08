@@ -111,7 +111,8 @@ fn clock(secs: u32) -> String {
 /// The now-playing line: "▶ mpv · Title · ep 6 · 16:08/23:40 · Update to ep 6? (kot confirm)".
 fn now_line(n: &NowInfo, width: usize, color: bool) -> String {
     let icon = if n.playing { "\u{25b6}" } else { "\u{23f8}" };
-    let ep = n.episode.map(|e| format!(" \u{b7} ep {e}")).unwrap_or_default();
+    let overall = n.overall.map(|o| format!(" ({o} overall)")).unwrap_or_default();
+    let ep = n.episode.map(|e| format!(" \u{b7} ep {e}{overall}")).unwrap_or_default();
     let time = match (n.position, n.duration) {
         (Some(p), Some(d)) if d > 0 => format!(" \u{b7} {}/{}", clock(p), clock(d)),
         (Some(p), _) => format!(" \u{b7} {}", clock(p)),

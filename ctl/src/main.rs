@@ -652,7 +652,8 @@ fn now_text(now: Option<&NowInfo>) -> String {
     let Some(n) = now else { return "Nothing is playing.\n".into() };
     let state = if n.playing { "Playing" } else { "Paused" };
     let pct = n.percent.map(|p| format!(", {p}%")).unwrap_or_default();
-    let ep = n.episode.map(|e| format!(" episode {e}")).unwrap_or_default();
+    let overall = n.overall.map(|o| format!(" ({o} overall)")).unwrap_or_default();
+    let ep = n.episode.map(|e| format!(" episode {e}{overall}")).unwrap_or_default();
     let mut out = format!("{state} in {} ({}{pct}): {}{ep}\n  {}\n  {}\n", n.player, n.via, n.title, n.file, n.matched);
     out.push_str(&match (n.recorded, n.offer) {
         (Some(ep), _) => format!("  Recorded episode {ep}.\n"),
@@ -975,7 +976,10 @@ mod tests {
         let skip = NowInfo { offer: Some(8), episode: Some(8), note: Some("Skips episode 7: Kotora asks before it records.".into()), ..n.clone() };
         assert!(now_text(Some(&skip)).ends_with("  Update to episode 8? kot confirm\n  Skips episode 7: Kotora asks before it records.\n"));
         assert!(now_text(Some(&NowInfo { recorded: Some(6), ..n.clone() })).ends_with("Recorded episode 6.\n"));
-        assert!(now_text(Some(&NowInfo { offer: None, ..n })).ends_with("Nothing to record.\n"));
+        assert!(now_text(Some(&NowInfo { offer: None, ..n.clone() })).ends_with("Nothing to record.\n"));
+        // Numbered across seasons: the entry's episode and the file's.
+        let abs = NowInfo { file: "[Hoshi] Lanterns of Kirigaoka - 22 (1080p).mkv".into(), title: "Lanterns of Kirigaoka Part 2".into(), episode: Some(9), overall: Some(22), offer: Some(9), ..n };
+        assert!(now_text(Some(&abs)).starts_with("Playing in mpv (IPC socket, 82%): Lanterns of Kirigaoka Part 2 episode 9 (22 overall)\n"));
     }
 
     #[test]

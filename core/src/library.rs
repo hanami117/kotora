@@ -96,6 +96,7 @@ impl FileRow {
             season: self.season,
             group: self.group.clone(),
             resolution: None,
+            overall: None,
         }
     }
 }
@@ -282,6 +283,9 @@ pub struct Index {
     pub by_media: HashMap<u32, BTreeMap<u32, Vec<Local>>>,
     /// Episode files whose title matched nothing on the list for sure.
     pub unmatched: usize,
+    /// List entries with files past their count that no rule moves: their franchise chain may
+    /// place them ([`recognize::chain`]); the app fetches it and builds again.
+    pub chains_wanted: Vec<u32>,
 }
 
 /// What "Play next episode" would do.
@@ -328,7 +332,9 @@ impl Index {
     /// episode on its own.
     pub fn build(rows: &[FileRow], items: &[ListItem], cached: &dyn Fn(&str) -> Cached, rel: &Relations) -> Index {
         let mut idx = Index::default();
-        let mut per_key: HashMap<String, Option<u32>> = HashMap::new();
+        // Per title key: the sure match, and whether an unsure one is on the list (worth a look
+        // with the file's episode).
+        let mut per_key: HashMap<String, (Option<u32>, bool)> = HashMap::new();
         for r in rows {
             if r.title.is_empty() {
                 idx.unmatched += 1;
@@ -336,22 +342,38 @@ impl Index {
             }
             let mut p = r.parsed();
             let key = p.key();
-            let id = *per_key.entry(key.clone()).or_insert_with(|| {
+            let (id, maybe) = *per_key.entry(key.clone()).or_insert_with(|| {
                 // The title alone: an episode past the count is the relations' business below.
                 let bare = Parsed { episode: None, ..p.clone() };
                 match recognize::on_list(&bare, items, &cached(&key), rel) {
-                    Some(Found::List { media_id, sure: true, .. }) => Some(media_id),
-                    _ => match cached(&key) {
+                    Some(Found::List { media_id, sure: true, .. }) => (Some(media_id), false),
+                    other => match cached(&key) {
                         // A search found it on the list before (the playing file): good enough.
-                        Some((id, src, _)) if src == "search" && items.iter().any(|it| it.media.id == id) => Some(id),
-                        _ => None,
+                        Some((id, src, _)) if src == "search" && items.iter().any(|it| it.media.id == id) => (Some(id), false),
+                        _ => (None, matches!(other, Some(Found::List { .. }))),
                     },
                 }
+            });
+            // No sure match by the title alone: this file's episode may make it sure (a chain
+            // that places it: "Show - 22" for "Show Part 2").
+            let with_episode = || if maybe && p.episode.is_some() { recognize::on_list(&p, items, &cached(&key), rel) } else { None };
+            let id = id.or_else(|| match with_episode() {
+                Some(Found::List { media_id, sure, .. }) => {
+                    let wanted = recognize::chain_wanted(&Found::List { media_id, sure, why: String::new() }, p.episode, items, rel);
+                    if let Some(w) = wanted.filter(|w| !idx.chains_wanted.contains(w)) {
+                        idx.chains_wanted.push(w);
+                    }
+                    sure.then_some(media_id)
+                }
+                _ => None,
             });
             let Some(id) = id else {
                 idx.unmatched += 1;
                 continue;
             };
+            if let Some(w) = recognize::chain_wanted(&Found::List { media_id: id, sure: true, why: String::new() }, p.episode, items, rel).filter(|w| !idx.chains_wanted.contains(w)) {
+                idx.chains_wanted.push(w);
+            }
             let Some(item) = items.iter().find(|it| it.media.id == id) else { continue };
             // A movie (one episode) with no number is episode 1.
             if p.episode.is_none() && item.media.episodes == Some(1) {

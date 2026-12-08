@@ -267,3 +267,33 @@ fn a_real_folder_gives_the_next_episode_file() {
     assert!(path.ends_with("[Hoshi] Lanterns of Kirigaoka - 03 [1080p].mkv"), "{path}");
     assert_eq!(idx.next(1, 4, None, &online), Next::Missing { episode: 5 });
 }
+
+#[test]
+fn absolute_numbers_land_in_the_right_part() {
+    use crate::recognize::chain::{Edge, Link};
+    let link = |id: u32, title: &str, eps: u32, pre: Option<u32>, seq: Option<u32>| Link {
+        anilist: id,
+        mal: Some(id - 500),
+        title: title.into(),
+        format: "TV".into(),
+        episodes: Some(eps),
+        prequels: pre.map(|id| Edge { id, format: "TV".into() }).into_iter().collect(),
+        sequels: seq.map(|id| Edge { id, format: "TV".into() }).into_iter().collect(),
+        at: 1_800_000_000,
+        ..Default::default()
+    };
+    let mut p2 = item(1002, "Lanterns of Kirigaoka Part 2", Status::Watching, 0, 0);
+    p2.media.episodes = Some(11);
+    let r = rows(&[("/a", "/a/[Hoshi] Lanterns of Kirigaoka - 21 (1080p).mkv"), ("/a", "/a/[Hoshi] Lanterns of Kirigaoka - 22 (1080p).mkv"), ("/a", "/a/[Hoshi] Lanterns of Kirigaoka - 24 (1080p).mkv")]);
+    // No chain kept yet: nothing matched for sure, and the chain is wanted.
+    let mut rel = Relations::default();
+    rel.anilist = true;
+    let idx = Index::build(&r, std::slice::from_ref(&p2), &none, &rel);
+    assert!(idx.episodes(1002).is_empty());
+    assert_eq!(idx.chains_wanted, [1002]);
+    // With it: Part 2's episodes 8, 9 and 11.
+    rel.chains.insert(link(1001, "Lanterns of Kirigaoka", 13, None, Some(1002)));
+    rel.chains.insert(link(1002, "Lanterns of Kirigaoka Part 2", 11, Some(1001), None));
+    let idx = Index::build(&r, &[p2], &none, &rel);
+    assert_eq!(idx.episodes(1002), [8, 9, 11]);
+}

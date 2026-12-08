@@ -441,3 +441,38 @@ fn air_times_never_retry_a_429_and_pass_on_its_retry_after() {
     let (mut c, _, _) = client(vec![ok("not json")]);
     assert_eq!(c.next_airing_by_mal(&[1]), Err(AirFail::Failed));
 }
+
+#[cfg(feature = "desktop")]
+#[test]
+fn a_chain_link_asks_public_data_and_reads_prequels_and_sequels() {
+    use crate::recognize::chain::{Edge, Query};
+    let body = r#"{"data":{"Media":{"id":1002,"idMal":502,"title":{"romaji":"Lanterns of Kirigaoka Part 2","english":null},
+        "format":"TV","episodes":null,"status":"RELEASING","nextAiringEpisode":{"episode":10},
+        "relations":{"edges":[
+            {"relationType":"PREQUEL","node":{"id":1001,"type":"ANIME","format":"TV"}},
+            {"relationType":"SEQUEL","node":{"id":1005,"type":"ANIME","format":"MOVIE"}},
+            {"relationType":"ADAPTATION","node":{"id":9001,"type":"MANGA","format":"NOVEL"}},
+            {"relationType":"SIDE_STORY","node":{"id":1009,"type":"ANIME","format":"ONA"}}]}}}}"#;
+    let (mut c, seen, _) = client(vec![ok(body), status(404, r#"{"errors":[{"message":"Not Found.","status":404}],"data":{"Media":null}}"#)]);
+    let l = c.chain_link(Query::Mal(502)).unwrap().unwrap();
+    assert_eq!((l.anilist, l.mal, l.title.as_str(), l.format.as_str()), (1002, Some(502), "Lanterns of Kirigaoka Part 2", "TV"));
+    assert_eq!((l.episodes, l.releasing, l.next_episode), (None, true, Some(10)));
+    assert_eq!(l.prequels, vec![Edge { id: 1001, format: "TV".into() }]);
+    assert_eq!(l.sequels, vec![Edge { id: 1005, format: "MOVIE".into() }]);
+    assert_eq!(c.chain_link(Query::AniList(77)).unwrap(), None);
+    let seen = seen.lock().unwrap();
+    assert_eq!((seen[0].0.as_str(), &seen[0].1), ("https://graphql.anilist.co", &None), "public data: no token");
+    assert_eq!(seen[0].2["variables"], json!({ "mal": 502 }));
+    assert_eq!(seen[1].2["variables"], json!({ "id": 77 }));
+    assert!(seen[0].2["query"].as_str().unwrap().contains("relationType(version: 2)"));
+}
+
+#[cfg(feature = "desktop")]
+#[test]
+fn a_chain_link_passes_a_429_on() {
+    use crate::recognize::chain::Query;
+    let r429 = Ok(Response { status: 429, retry_after: Some(30), body: r#"{"errors":[{"message":"Too Many Requests.","status":429}]}"#.into() });
+    let (mut c, _, _) = client(vec![r429, Err("offline".into())]);
+    assert_eq!(c.chain_link(Query::AniList(1)), Err(AirFail::Wait(30)));
+    assert_eq!(c.chain_link(Query::AniList(1)), Err(AirFail::Failed));
+}

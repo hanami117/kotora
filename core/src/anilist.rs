@@ -302,6 +302,114 @@ impl<T: Transport> Client<T> {
     }
 }
 
+/// One anime and its prequels and sequels, for absolute episode numbers
+/// ([`crate::recognize::chain`]): the fields asked for and nothing more.
+#[cfg(feature = "desktop")]
+const CHAIN_QUERY: &str = "query ($id: Int, $mal: Int) { Media(id: $id, idMal: $mal, type: ANIME) { id idMal title { romaji english } \
+format episodes status nextAiringEpisode { episode } relations { edges { relationType(version: 2) node { id type format } } } } }";
+
+/// Reads [`CHAIN_QUERY`]'s answer. `None`: no such anime.
+#[cfg(feature = "desktop")]
+pub fn parse_chain_link(data: Value) -> Option<crate::recognize::chain::Link> {
+    use crate::recognize::chain::{Edge, Link};
+    #[derive(Deserialize)]
+    struct Data {
+        #[serde(rename = "Media")]
+        media: Option<M>,
+    }
+    #[derive(Deserialize, Default)]
+    #[serde(default, rename_all = "camelCase")]
+    struct M {
+        id: u32,
+        id_mal: Option<u32>,
+        title: Title,
+        format: Option<String>,
+        episodes: Option<u32>,
+        status: Option<String>,
+        next_airing_episode: Option<N>,
+        relations: Option<Rels>,
+    }
+    #[derive(Deserialize, Default)]
+    struct N {
+        episode: u32,
+    }
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct Rels {
+        edges: Vec<E>,
+    }
+    #[derive(Deserialize, Default)]
+    #[serde(default, rename_all = "camelCase")]
+    struct E {
+        relation_type: Option<String>,
+        node: Option<Node>,
+    }
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct Node {
+        id: u32,
+        #[serde(rename = "type")]
+        kind: Option<String>,
+        format: Option<String>,
+    }
+    let m = serde_json::from_value::<Data>(data).ok()?.media?;
+    if m.id == 0 {
+        return None;
+    }
+    let edges = |want: &str| -> Vec<Edge> {
+        let rels = m.relations.as_ref().map(|r| r.edges.as_slice()).unwrap_or_default();
+        rels.iter()
+            .filter(|e| e.relation_type.as_deref() == Some(want))
+            .filter_map(|e| e.node.as_ref())
+            .filter(|n| n.id > 0 && n.kind.as_deref().is_none_or(|k| k == "ANIME"))
+            .map(|n| Edge { id: n.id, format: n.format.clone().unwrap_or_default() })
+            .collect()
+    };
+    Some(Link {
+        anilist: m.id,
+        mal: m.id_mal.filter(|i| *i > 0),
+        title: non_empty(m.title.romaji.clone()).or_else(|| non_empty(m.title.english.clone())).unwrap_or_default(),
+        format: m.format.clone().unwrap_or_default(),
+        episodes: m.episodes.filter(|e| *e > 0),
+        releasing: m.status.as_deref() == Some("RELEASING"),
+        next_episode: m.next_airing_episode.as_ref().map(|n| n.episode).filter(|e| *e > 0),
+        prequels: edges("PREQUEL"),
+        sequels: edges("SEQUEL"),
+        at: 0,
+    })
+}
+
+#[cfg(feature = "desktop")]
+impl<T: Transport> Client<T> {
+    /// One anime of a franchise's chain, by AniList or MyAnimeList id, from AniList's public data
+    /// (no sign-in, no token), through the app's AniList budget. `Ok(None)`: AniList has no such
+    /// anime. A 429 is not retried here: the caller holds off for `Retry-After`.
+    pub fn chain_link(&mut self, q: crate::recognize::chain::Query) -> Result<Option<crate::recognize::chain::Link>, AirFail> {
+        use crate::recognize::chain::Query;
+        let vars = match q {
+            Query::AniList(id) => json!({ "id": id }),
+            Query::Mal(id) => json!({ "mal": id }),
+        };
+        let body = json!({ "query": CHAIN_QUERY, "variables": vars }).to_string();
+        let req = Request { method: "POST", url: API.into(), bearer: None, form: None, json: Some(body) };
+        let wait = self.limiter.lock().unwrap_or_else(|e| e.into_inner()).acquire(Instant::now());
+        if !wait.is_zero() {
+            (self.sleep)(wait);
+        }
+        let resp = self.transport.send(&req).map_err(|_| AirFail::Failed)?;
+        if resp.status == 429 {
+            let secs = resp.retry_after.unwrap_or(60).max(1);
+            self.limiter.lock().unwrap_or_else(|e| e.into_inner()).hold(Instant::now(), Duration::from_secs(secs.min(MAX_WAIT)));
+            return Err(AirFail::Wait(secs));
+        }
+        match answer(resp) {
+            Ok(data) => Ok(parse_chain_link(data)),
+            Err(CallError::NotFound) => Ok(None),
+            Err(_) => Err(AirFail::Failed),
+        }
+    }
+}
+
 impl<T: Transport> std::fmt::Debug for Client<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("anilist::Client")

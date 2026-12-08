@@ -102,6 +102,9 @@ pub struct Relations {
     /// Lookups ([`Relations::redirect`]) take and give AniList ids instead of MyAnimeList's:
     /// set while AniList is the active service.
     pub anilist: bool,
+    /// The franchise chains kept for absolute episode numbers (from the store, not the file):
+    /// asked when no rule moves an episode past an entry's count.
+    pub chains: super::chain::Chains,
     by_mal: HashMap<u32, Vec<usize>>,
     by_anilist: HashMap<u32, Vec<usize>>,
 }
