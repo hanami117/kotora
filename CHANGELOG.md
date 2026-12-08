@@ -25,6 +25,9 @@ All notable changes to Kotora. Versions follow [semantic versioning](https://sem
   its next episode; any other unknown count leaves the match unsure, as before. The library folders get the same
   mapping. The seasons are AniList's public data, asked only for a file past its entry's count and kept for a
   while (a day for an airing show, a month for a finished one), within the app's AniList budget.
+- **Now Reading showed the anime playing:** in Manga mode, Now Reading added the episode's "Recognised from" card
+  (file, parsed title, episode, match, your progress) below the comic or "Nothing is being read". It now shows only
+  the reading; the episode is on Anime mode's Now Playing.
 - **Library folders with an AniList list** used anime-relations rules with MyAnimeList ids; they now use the
   list's own ids, like the player's recognition.
 

@@ -2524,11 +2524,13 @@ fn now_empty() -> El {
 
 fn now_page(s: &State, wide: bool, size: [f32; 2]) -> El {
     let mut side = col().gap(16.0);
-    // Anime's "Up next" only in Anime mode: Manga mode's Now Reading has Continue reading.
-    if s.now.is_none() && !crate::reading::now_reading_mode(s) {
+    // Manga mode's Now Reading is about reading only: no anime Up next, no card about the
+    // episode that plays (Recognised from, pick, not sure, not on list). Those are Now Playing's.
+    let reading_mode = crate::reading::now_reading_mode(s);
+    if s.now.is_none() && !reading_mode {
         side = side.children(crate::library::up_next_card(s));
     }
-    if let Some(n) = &s.now {
+    if let Some(n) = s.now.as_ref().filter(|_| !reading_mode) {
         if n.picking {
             side = side.child(picker_card(n));
         } else if matches!(n.found, Found::List { sure: false, .. }) && n.recorded.is_none() {
@@ -2543,12 +2545,9 @@ fn now_page(s: &State, wide: bool, size: [f32; 2]) -> El {
     // Only the comic open now: a closed one that still asks is in the banner (live test: a
     // closed, answered comic stayed here and hid what Okular had open).
     let reading = s.now_reading().filter(|_| s.manga.enabled).map(|r| crate::reading::card_for(s, r));
-    // Manga mode: Now Reading. The comic first (or how to start), what plays below it.
-    if crate::reading::now_reading_mode(s) {
-        let mut main = col().gap(16.0).w_full().child(reading.unwrap_or_else(|| crate::reading::empty(s)));
-        if let Some(n) = &s.now {
-            main = main.child(now_facts(s, n));
-        }
+    // Manga mode: Now Reading. The comic (or how to start); an episode playing stays on Now Playing.
+    if reading_mode {
+        let main = col().gap(16.0).w_full().child(reading.unwrap_or_else(|| crate::reading::empty(s)));
         let body = if wide {
             row().gap(16.0).w_full().items_start().child(main.grow(1.0).min_w(0.0)).child(side.w(340.0))
         } else {

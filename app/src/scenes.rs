@@ -392,6 +392,18 @@ pub const SCENES: &[Scene] = &[
         crate::reading::fake_dbz(s);
         s.go(Page::NowPlaying);
     }),
+    // Now Reading (nothing read) while an episode plays: no anime Recognised from, only reading.
+    ("now-reading-while-playing", |s| {
+        crate::manga::fake(s);
+        playing_file(s, "[Hoshi] Lanterns of Kirigaoka - 06 (1080p) [ABCD1234].mkv");
+        s.go(Page::NowPlaying);
+    }),
+    // A comic open while an episode plays: the comic, and nothing about the episode.
+    ("now-reading-comic-while-playing", |s| {
+        crate::manga::fake(s);
+        crate::reading::fake(s, "Inkwell Cartographers v12 c120.cbz", 14);
+        s.go(Page::NowPlaying);
+    }),
     // Now Reading with nothing read yet.
     ("now-reading-empty", |s| {
         crate::manga::fake(s);
@@ -4128,6 +4140,20 @@ mod manga_polish {
         assert!(r.find("np-up-next").is_none());
         let r = rt("now-reading-dbz");
         assert!(r.find("rd/ask").is_some() && r.find("rd/renumbered").is_some() && r.find("np-up-next").is_none());
+    }
+
+    /// An episode playing in Manga mode: Now Reading shows the reading only; the anime's
+    /// Recognised from stays on Anime mode's Now Playing.
+    #[test]
+    fn now_reading_has_no_anime_recognised_from() {
+        let r = rt("now-reading-while-playing");
+        assert!(r.find("rd-empty").is_some(), "Nothing is being read");
+        assert!(r.find("np-recog").is_none() && r.find("np-up-next").is_none());
+        let r = rt("now-reading-comic-while-playing");
+        assert!(r.find("rd/state").is_some() && r.find("rd/match").is_some());
+        assert!(r.find("np-recog").is_none());
+        let r = rt("now-playing-page");
+        assert!(r.find("np-recog").is_some(), "Anime mode keeps it");
     }
 }
 
