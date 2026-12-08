@@ -249,6 +249,12 @@ fn debug() -> bool {
     std::env::var_os("KOTORA_DISCORD_DEBUG").is_some()
 }
 
+/// Seconds.milliseconds of the wall clock (mod 1000 s), for the debug log.
+fn stamp() -> String {
+    let d = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    format!("{}.{:03}", d.as_secs() % 1000, d.subsec_millis())
+}
+
 /// A live, handshaken connection.
 struct Conn {
     s: Box<dyn Stream>,
@@ -284,7 +290,7 @@ impl Conn {
             "nonce": nonce,
         });
         if debug() {
-            eprintln!("kotora: discord: send {}", body["args"]["activity"]);
+            eprintln!("kotora: discord: {} send {}", stamp(), body["args"]["activity"]);
         }
         self.s.write_all(&frame(1, &body))?;
         loop {
@@ -293,7 +299,7 @@ impl Conn {
                 1 if v["nonce"] == nonce.as_str() => {
                     // Discord answers a refused status with an ERROR event: never silent.
                     if debug() || v["evt"] == "ERROR" {
-                        eprintln!("kotora: discord: answer {v}");
+                        eprintln!("kotora: discord: {} answer {v}", stamp());
                     }
                     return Ok(());
                 }

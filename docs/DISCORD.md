@@ -12,7 +12,7 @@ when it is off, Kotora starts nothing for it.
 - One worker thread, started only while the switch is on. Discord not running: it looks again every 30 seconds,
   quietly. Updates go out at most three per 15 seconds (Discord's limit is five per 20), so a pause or a seek right after another update shows at once; faster changes are merged into the latest. VLC's and MPC's web interfaces are read every 5 seconds while playing and every 3 while paused, so a pause shows within a few seconds with them (mpv, IINA and MPRIS players tell Kotora at once).
 - Watching an episode: "Watching Kotora", the title, "Episode 7 of 24", and the player's start and end times
-  while it plays ("Paused" and no clock while it is paused). Reading a chapter (reading detection in YACReader
+  while it plays ("Paused" and a clock stopped at the position while it is paused: with no times at all Discord counts up from the pause). Reading a chapter (reading detection in YACReader
   or an open comic file, Manga mode on): the title and "Chapter 362" or "Volume 35", with the cover and a
   "View on ..." button to the manga (Discord has no reading type, so it shows as "Playing Kotora"; "Reading
   manga" when the title is hidden). It ends when the comic closes (the reader's process or file is gone), or when

@@ -47,6 +47,10 @@ fn button_label(service: ServiceId) -> &'static str {
     }
 }
 
+/// Where a paused episode's stopped clock starts (2001-09-09, unix seconds): any time well in
+/// the past works, Discord shows end - start.
+const PAUSED_AT: i64 = 1_000_000_000;
+
 /// The status for `input` under the options; `None` shows nothing. `now`: unix seconds.
 pub fn activity(input: &Input, o: &Opts, service: ServiceId, now: i64) -> Option<Activity> {
     let icon = || (dc::ICON_ASSET.to_string(), "Kotora".to_string());
@@ -67,12 +71,20 @@ pub fn activity(input: &Input, o: &Opts, service: ServiceId, now: i64) -> Option
                 });
             }
             // Times only while it plays: elapsed and remaining, as the player has them.
-            let times = (*playing).then_some(()).and_then(|_| {
+            // Paused: a clock that has already run out at the position (start and end both long
+            // past, PAUSED_AT). With no times Discord counts from the status change instead, and it
+            // has no paused state of its own; this shows "0:19 ━━ 0:19" and stays there. Fixed
+            // times, not ones from `now`: the same pause is the same status, so nothing is resent.
+            let paused_times = (!*playing).then_some(()).and_then(|_| {
+                let pos = (position.filter(|p| *p >= 0.0)? as i64).max(1);
+                Some((PAUSED_AT, Some(PAUSED_AT + pos)))
+            });
+            let times = paused_times.or_else(|| (*playing).then_some(()).and_then(|_| {
                 let (pos, rate) = (position.filter(|p| *p >= 0.0)?, if *rate > 0.0 { *rate } else { 1.0 });
                 let start = now - (pos / rate) as i64;
                 let end = duration.filter(|d| *d > pos).map(|d| now + ((d - pos) / rate) as i64);
                 Some((start, end))
-            });
+            }));
             (3, title, state, *media_id, cover, false, times)
         }
         Input::Reading { title, chapter, volume, media_id, cover } => {
@@ -322,9 +334,12 @@ mod tests {
     }
 
     #[test]
-    fn paused_shows_no_clock_or_hides() {
-        let a = activity(&watching(false), &on(), ServiceId::Mal, 10_000).unwrap();
-        assert_eq!((a.start, a.end, a.state.as_deref()), (None, None, Some("Episode 7 of 24 \u{b7} Paused")));
+    fn paused_shows_a_stopped_clock_or_hides() {
+        let now = 1_800_000_000;
+        let a = activity(&watching(false), &on(), ServiceId::Mal, now).unwrap();
+        assert_eq!(a.state.as_deref(), Some("Episode 7 of 24 \u{b7} Paused"));
+        let (s, e) = (a.start.unwrap(), a.end.unwrap());
+        assert!(e < now && e > s, "a clock that has already stopped");
         let hide = Opts { hide_paused: true, ..on() };
         assert!(activity(&watching(false), &hide, ServiceId::Mal, 0).is_none());
         assert!(activity(&watching(true), &hide, ServiceId::Mal, 0).is_some());
@@ -354,14 +369,14 @@ mod tests {
         let later = at(10_060, true, 360.0, 1.0);
         assert!(!sends(&play, &later), "nothing to send while it plays on");
 
-        // Paused at 360 s (t=10060): a status with no clock, and a clear paused line.
+        // Paused at 360 s (t=10060): a clock stopped at 360 s (both times past), a paused line.
         let paused = at(10_060, false, 360.0, 1.0);
-        assert_eq!((paused.start, paused.end), (None, None), "no timestamps: Discord's counter stops");
+        assert_eq!((paused.start, paused.end), (Some(PAUSED_AT), Some(PAUSED_AT + 360)), "Discord shows 6:00 / 6:00 and stops");
         assert_eq!(paused.state.as_deref(), Some("Episode 7 of 24 \u{b7} Paused"));
         assert_eq!(paused.details, "Kagurabachi", "title and episode stay");
         assert!(sends(&later, &paused));
         let j = paused.to_json();
-        assert!(j.get("timestamps").is_none(), "{j}");
+        assert_eq!((j["timestamps"]["start"].as_i64(), j["timestamps"]["end"].as_i64()), (Some(PAUSED_AT), Some(PAUSED_AT + 360)), "{j}");
         // Minutes later, still paused: the same status, nothing is sent.
         assert!(!sends(&paused, &at(10_900, false, 360.0, 1.0)));
 
@@ -379,8 +394,10 @@ mod tests {
         assert!(sends(&resumed, &seeked));
         // A seek of a second or two is inside the tolerance (a playing file drifts that much).
         assert!(!sends(&resumed, &at(10_930, true, 391.0, 1.0)));
-        // A seek back while paused changes nothing visible: still the paused status.
-        assert!(!sends(&paused, &at(10_950, false, 12.0, 1.0)));
+        // A seek back while paused moves the stopped clock to the new position.
+        let paused_back = at(10_950, false, 12.0, 1.0);
+        assert_eq!(paused_back.end, Some(PAUSED_AT + 12));
+        assert!(sends(&paused, &paused_back));
         // ...and on resume the clock is from the new position.
         let back = at(10_960, true, 12.0, 1.0);
         assert_eq!((back.start, back.end), (Some(10_948), Some(12_348)));
@@ -393,7 +410,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pause_never_leaves_a_timer_whatever_is_known() {
+    fn a_pause_never_leaves_a_running_timer() {
         // Paused with no position, no length: still no clock.
         let i = match watching(false) {
             Input::Watching { title, episode, total, media_id, cover, playing, .. } => Input::Watching { title, episode, total, media_id, cover, playing, position: None, duration: None, rate: 1.0 },
@@ -401,8 +418,9 @@ mod tests {
         };
         let a = activity(&i, &on(), ServiceId::Mal, 5).unwrap();
         assert!(a.start.is_none() && a.end.is_none());
-        // Paused five seconds in: the same.
-        assert!(at(10, false, 5.0, 1.0).to_json().get("timestamps").is_none());
+        // Paused five seconds in: a clock stopped at 0:05, never one that runs.
+        let p = at(1_800_000_000, false, 5.0, 1.0);
+        assert!(p.end.unwrap() < 1_800_000_000 && p.end.unwrap() - p.start.unwrap() == 5);
         // "Hide while paused": the status is cleared (None), and comes back on resume.
         let hide = Opts { hide_paused: true, ..on() };
         assert!(activity(&watching(false), &hide, ServiceId::Mal, 0).is_none());

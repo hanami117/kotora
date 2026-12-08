@@ -11,7 +11,8 @@ All notable changes to Kotora. Versions follow [semantic versioning](https://sem
   as the player's state changes. Two smaller delays are gone too: VLC's and MPC's web interfaces were read every
   15 s while playing and every 30 s while paused (now 5 s and 3 s, on this computer only), and Kotora held a
   status back for up to 15 s after the last one (now up to three updates per 15 s go out at once, and anything
-  faster is merged into the latest, under Discord's limit). Set `KOTORA_DISCORD_DEBUG=1` to print what is sent
+  faster is merged into the latest, under Discord's limit). Paused, the status now shows the clock stopped at
+  the position ("0:19 ━━ 0:19") instead of no times, which Discord counted up from the pause. Set `KOTORA_DISCORD_DEBUG=1` to print what is sent
   to Discord and what it answers.
 
 ## [0.6.0] - 2026-12-05
