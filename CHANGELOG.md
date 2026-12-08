@@ -4,6 +4,8 @@ All notable changes to Kotora. Versions follow [semantic versioning](https://sem
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-08
+
 ### Fixed
 - **Discord: the clock kept running while the video was paused.** The status was only updated when Kotora's window
   drew a frame, and a window that is hidden, behind the player or on another desktop gets none, so a pause, a
