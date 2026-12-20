@@ -1,5 +1,7 @@
 <p align="center"><img src="docs/banner.jpg" alt="Kotora: a native anime tracker for Linux, macOS and Windows"></p>
 
+<p align="center"><a href="https://rustyard.store/apps/kotora/"><img src="https://rustyard.store/badge.svg" alt="Listed on Rustyard"></a></p>
+
 # Kotora 小虎
 
 A native anime tracker for Linux, macOS and Windows, written in Rust.
