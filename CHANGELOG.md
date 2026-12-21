@@ -4,6 +4,14 @@ All notable changes to Kotora. Versions follow [semantic versioning](https://sem
 
 ## [Unreleased]
 
+### Fixed
+- **Shows twice on the Airing page** ([#9](https://github.com/hanami117/kotora/issues/9)): with AniList as the
+  service and a MyAnimeList list saved too (the mirror, or MyAnimeList used before), the page added the
+  MyAnimeList list's airing shows to AniList's season under their MyAnimeList ids. Each show then had a second row,
+  with MyAnimeList's title and an estimated time, and opening it asked AniList for the wrong anime ("AniList has
+  no such anime", a broken AniList link). The page now takes the list of the service it shows. Nothing saved
+  was wrong: the extra rows go as soon as the page loads.
+
 ## [0.6.1] - 2026-12-08
 
 ### Fixed
