@@ -15,6 +15,10 @@ All notable changes to Kotora. Versions follow [semantic versioning](https://sem
   the closest anime the search found went to Discord. Folders that only say where files are kept now give no
   title: Downloads, Videos, Desktop, Documents and the like (also in a few other languages), Anime, Torrents,
   New Folder, a home folder and a drive's top folder. A show's own folder still names it, wherever it is.
+- **Discord kept a status with nothing playing** (with GoofCord, and other clients built on Vencord's
+  WebRichPresence): a short clip closed right after it started left its status up for hours. Those clients
+  look up a status's cover before they show it, but apply a clear at once, so the clear landed first. Kotora
+  now sends its last update once more five seconds later, which puts the right one back.
 - **Discord showed a search's guess.** An anime or manga that isn't on your list, found only by a search, is no
   longer shown on Discord. One on your list is, and so is the next season of one on your list that
   anime-relations or numbering across seasons moved the episode to.
