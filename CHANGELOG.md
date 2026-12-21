@@ -4,6 +4,16 @@ All notable changes to Kotora. Versions follow [semantic versioning](https://sem
 
 ## [Unreleased]
 
+### Fixed
+- **A video named only by a number showed as an anime named after its folder.** A file with no title in its
+  name ("123456.webm") takes the title from its folder, so one in Downloads was searched as "Downloads", and
+  the closest anime the search found went to Discord. Folders that only say where files are kept now give no
+  title: Downloads, Videos, Desktop, Documents and the like (also in a few other languages), Anime, Torrents,
+  New Folder, a home folder and a drive's top folder. A show's own folder still names it, wherever it is.
+- **Discord showed a search's guess.** An anime or manga that isn't on your list, found only by a search, is no
+  longer shown on Discord. One on your list is, and so is the next season of one on your list that
+  anime-relations or numbering across seasons moved the episode to.
+
 ## [0.6.1] - 2026-12-08
 
 ### Fixed

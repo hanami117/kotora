@@ -21,6 +21,9 @@ when it is off, Kotora starts nothing for it.
   member list and the mini profile, instead of the app name: **App name** ("Kotora"), **Anime title** (the
   default; your title language) or **Episode** ("Episode 7 of 24", "Chapter 362"). It is Discord's
   `status_display_type`, and applies at once. With no second line (a chapter without a number) it shows the title.
+- Only an anime or manga on your list is shown, or the next season of one on your list that anime-relations
+  or numbering across seasons moved the episode to. A match that only a search found (Now Playing says "Not on
+  your list") is not shown: it can be a guess. Add it to your list and it shows.
 - The status is cleared when nothing plays or is read, when you turn the switch off and when Kotora quits.
 - Options: show the cover; show a button ("View on AniList" or "View on MyAnimeList"; you don't see your own
   buttons, others do); hide while paused or idle; hide the title (shows "Watching anime", no cover, no button).
