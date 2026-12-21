@@ -134,8 +134,10 @@ fn current_reading(s: &State, _now: i64) -> Option<Input> {
     if !s.manga.enabled {
         return None;
     }
+    // A search's guess off the list is not shown (see `current_watching`).
     let media_id = match &r.found {
-        Found::List { media_id, .. } | Found::NotOnList { media_id, .. } => *media_id,
+        Found::List { media_id, .. } => *media_id,
+        Found::NotOnList { media_id, .. } if s.manga.entries.iter().any(|e| e.id == *media_id) => *media_id,
         _ => return None,
     };
     let title = s.reading_title(r);
@@ -146,11 +148,16 @@ fn current_reading(s: &State, _now: i64) -> Option<Input> {
     Some(Input::Reading { title, chapter: r.read.chapter, volume: r.read.volume, media_id: Some(media_id), cover })
 }
 
-/// What is playing, from the state: a recognised file (on the list or found by search).
+/// What is playing, from the state: a file recognised as an anime on the list, or as one that
+/// anime-relations or the franchise's chain moved a list entry's episode to (a sequel not added
+/// yet). A search's guess off the list is not shown: it can be far off (a file named only by
+/// its folder, "Downloads", was searched and showed as an anime called "Downloader").
 fn current_watching(s: &State) -> Option<Input> {
     let n = s.now.as_ref().filter(|n| !n.gone)?;
+    let on_list = |id: u32| s.entries.iter().any(|e| e.id == id);
     let media_id = match n.found {
-        Found::List { media_id, .. } | Found::NotOnList { media_id, .. } => media_id,
+        Found::List { media_id, .. } => media_id,
+        Found::NotOnList { media_id, .. } if on_list(media_id) || n.relation.as_ref().is_some_and(|r| on_list(r.from_id)) => media_id,
         _ => return None,
     };
     let (_, title) = crate::ui::now_title(s, n);
@@ -488,6 +495,36 @@ mod tests {
             s.now = Some(crate::now::Now { gone: true, ..n });
             assert!(current(&s).is_none(), "a player that is gone shows nothing");
         }
+    }
+
+    /// A search's guess off the list never reaches Discord; the sequel of a list entry that
+    /// anime-relations moved the episode to does, and so does an anime added to the list since.
+    #[test]
+    fn a_search_guess_off_the_list_is_not_shown() {
+        let relation = |from_id| Some(crate::now::Relation { file_ep: 15, from_id, from_title: None, ep: 2, absolute: false });
+        let mut s = State::fake();
+        assert!(!s.entries.is_empty() && !s.entries.iter().any(|e| e.id >= 9000));
+        let n = s.now.as_mut().unwrap();
+        n.found = Found::NotOnList { media_id: 9001, title: "Velvet Comet".into() };
+        assert!(current_watching(&s).is_none(), "found only by a search");
+        s.now.as_mut().unwrap().relation = relation(9000);
+        assert!(current_watching(&s).is_none(), "moved from an anime that isn't on the list either");
+        s.now.as_mut().unwrap().relation = relation(s.entries[0].id);
+        let Some(Input::Watching { title, media_id, .. }) = current_watching(&s) else { panic!("{:?}", current_watching(&s)) };
+        assert_eq!((title.as_str(), media_id), ("Velvet Comet", Some(9001)));
+        let mut s = State::fake();
+        let id = s.entries[0].id;
+        s.now.as_mut().unwrap().found = Found::NotOnList { media_id: id, title: "Velvet Comet".into() };
+        assert!(current_watching(&s).is_some(), "on the list by now");
+    }
+
+    #[test]
+    fn a_comic_found_only_by_a_search_is_not_shown() {
+        let mut s = reading_state();
+        s.reading.current.as_mut().unwrap().found = Found::NotOnList { media_id: 9002, title: "Glass Lantern Club".into() };
+        assert!(current_at(&s, 1_100).is_none());
+        s.reading.current.as_mut().unwrap().found = Found::NotOnList { media_id: 1, title: "Inkwell Cartographers".into() };
+        assert!(matches!(current_at(&s, 1_100), Some(Input::Reading { media_id: Some(1), .. })), "on the list by now");
     }
 
     fn reading_state() -> State {

@@ -1,7 +1,8 @@
 //! Recognition: file name → anime on the user's list, and the episode.
 //!
 //! 1. Parse the file name with anitomy (the `anitomy-ng` port, MPL-2.0). Without a title in the
-//!    name, the folder's name gives it.
+//!    name, the folder's name gives it, unless it only says where files are kept ("Downloads", a
+//!    home folder, a drive's top folder): then there is no title.
 //! 2. The cache, per title and season: the user's own pick ("Wrong anime…") or "not an anime"
 //!    wins. A pick of another season than the one the file names gives way: to that season on
 //!    the list ([`on_list`]), else to a search hit naming it ([`from_search_picked`]).
@@ -97,10 +98,13 @@ pub fn parse(path: &str) -> Option<Parsed> {
     let name = p.file_name()?.to_string_lossy().into_owned();
     let mut parsed = parse_name(&name);
     if parsed.title.is_empty() || parsed.title.chars().all(|c| c.is_ascii_digit()) {
-        // "06.mkv" in "Lanterns of Kirigaoka/": the folder names the show.
-        let folder = p.parent().and_then(|d| d.file_name()).map(|d| parse_name(&d.to_string_lossy()));
+        // "06.mkv" in "Lanterns of Kirigaoka/": the folder names the show. A folder that only
+        // says where files are kept names nothing: "Downloads/123456.webm" is no anime called
+        // "Downloads" (a search found one close to it).
+        let dir = p.parent()?;
+        let folder = dir.file_name().filter(|_| !home_or_drive(dir)).map(|d| parse_name(&d.to_string_lossy()));
         match folder {
-            Some(f) if !f.title.is_empty() => {
+            Some(f) if !f.title.is_empty() && !GENERIC_FOLDERS.contains(&normalize(&f.title).as_str()) => {
                 parsed.title = f.title;
                 parsed.season = parsed.season.or(f.season);
                 parsed.group = parsed.group.or(f.group);
@@ -109,6 +113,31 @@ pub fn parse(path: &str) -> Option<Parsed> {
         }
     }
     Some(parsed)
+}
+
+/// Folder names (normalised) that say where files are kept, not which show they are: the
+/// user folders (also as a few languages name them), and the usual places videos are put.
+const GENERIC_FOLDERS: &[&str] = &[
+    "download", "downloads", "video", "videos", "movie", "movies", "film", "films", "desktop", "documents", "home", "public", "tmp", "temp", "media", "mnt",
+    "anime", "animes", "series", "shows", "tv", "tv shows", "torrent", "torrents", "complete", "completed", "incoming", "new folder", "untitled folder",
+    "recordings", "screen recordings", "clips", "telegram desktop",
+    // Downloads, Videos, Desktop, Documents in other languages.
+    "scaricati", "scrivania", "documenti", "téléchargements", "vidéos", "bureau", "schreibtisch", "dokumente", "filme", "descargas", "vídeos",
+    "escritorio", "documentos", "películas", "transferências", "filmes", "área de trabalho", "bureaublad", "documenten", "pobrane", "wideo",
+    "pulpit", "dokumenty", "загрузки", "видео", "рабочий стол", "документы", "ダウンロード", "ビデオ", "動画", "デスクトップ", "ドキュメント", "下载", "视频",
+    "桌面", "文档", "다운로드", "비디오", "바탕화면", "문서",
+];
+
+/// A home folder (`/home/<user>`, `/Users/<user>`, `C:\Users\<user>`) or a drive's top folder
+/// (`/mnt/<drive>`, `/media/<drive>`, `/Volumes/<drive>`, `/run/media/<user>/<drive>`): named
+/// after a person or a disk, not a show.
+fn home_or_drive(dir: &std::path::Path) -> bool {
+    // `d` is `/<name>` (or `C:\<name>`), with `name` one of `names`.
+    let top = |d: Option<&std::path::Path>, names: &[&str]| {
+        d.is_some_and(|d| d.parent().is_some_and(|r| r.parent().is_none()) && d.file_name().is_some_and(|n| names.contains(&n.to_string_lossy().to_lowercase().as_str())))
+    };
+    let parent = dir.parent();
+    top(parent, &["home", "users", "mnt", "media", "volumes"]) || parent.and_then(std::path::Path::parent).is_some_and(|g| g == std::path::Path::new("/run/media"))
 }
 
 /// Lower case, letters and digits only, single spaces.

@@ -67,6 +67,39 @@ fn seasons_groups_and_folders() {
     assert!(parse("/06.mkv").is_none());
     assert!(parse("").is_none());
 
+    // A folder that only says where files are kept gives no title (a search for "Downloads"
+    // found an anime close to it, and the file showed as that).
+    for path in [
+        "/home/someone/Downloads/123456789012.webm",
+        "/home/someone/Videos/06.mkv",
+        "/home/someone/Desktop/06.mkv",
+        "/srv/Anime/06.mkv",
+        "/home/someone/Scaricati/06.mkv",
+        "/home/someone/Téléchargements/06.mkv",
+        "/home/someone/ダウンロード/06.mkv",
+        "/home/someone/New Folder (2)/06.mkv",
+        // A home folder, a drive's top folder.
+        "/home/someone/06.mkv",
+        "/Users/someone/06.mkv",
+        "/mnt/Disk/06.mkv",
+        "/media/Disk/06.mkv",
+        "/Volumes/Disk/06.mkv",
+        "/run/media/someone/Disk/06.mkv",
+    ] {
+        assert_eq!(parse(path), None, "{path}");
+    }
+    // A show's folder anywhere still names it, and a file with a title needs no folder.
+    for path in [
+        "/home/someone/Lanterns of Kirigaoka/06.mkv",
+        "/home/someone/Downloads/Lanterns of Kirigaoka/06.mkv",
+        "/mnt/Disk/Lanterns of Kirigaoka/06.mkv",
+        "/run/media/someone/Disk/Lanterns of Kirigaoka/06.mkv",
+        "/home/someone/Downloads/[Hoshi] Lanterns of Kirigaoka - 06 [1080p].mkv",
+    ] {
+        let p = parse(path).unwrap_or_default();
+        assert_eq!((p.title.as_str(), p.episode), ("Lanterns of Kirigaoka", Some(6)), "{path}");
+    }
+
     // A number in the title stays in it.
     let p = parse("/v/[Hoshi] Neon Ronin 2099 - 04 [1080p].mkv").unwrap();
     assert_eq!((p.title.as_str(), p.episode), ("Neon Ronin 2099", Some(4)));
