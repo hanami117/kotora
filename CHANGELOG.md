@@ -4,6 +4,8 @@ All notable changes to Kotora. Versions follow [semantic versioning](https://sem
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-21
+
 ### Fixed
 - **Airing listed some shows twice** ([#9](https://github.com/hanami117/kotora/issues/9)): with an AniList list and
   "Mirror edits to MyAnimeList" on, the page added the airing shows of the saved MyAnimeList list as well as your
