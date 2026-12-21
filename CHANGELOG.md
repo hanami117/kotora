@@ -5,6 +5,11 @@ All notable changes to Kotora. Versions follow [semantic versioning](https://sem
 ## [Unreleased]
 
 ### Fixed
+- **Airing listed some shows twice** ([#9](https://github.com/hanami117/kotora/issues/9)): with an AniList list and
+  "Mirror edits to MyAnimeList" on, the page added the airing shows of the saved MyAnimeList list as well as your
+  AniList ones. Each of them came twice: once as your entry, once as a show not on your list, with MyAnimeList's
+  title and cover, whose AniList link opened a page that doesn't exist (a MyAnimeList id on AniList). The page
+  now adds only the active list's shows.
 - **A video named only by a number showed as an anime named after its folder.** A file with no title in its
   name ("123456.webm") takes the title from its folder, so one in Downloads was searched as "Downloads", and
   the closest anime the search found went to Discord. Folders that only say where files are kept now give no
