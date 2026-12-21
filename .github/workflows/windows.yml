@@ -211,9 +211,10 @@ jobs:
             [ "$(wc -l < "$f.sha256")" = 1 ] || { echo "::error::$f.sha256 is not one line"; exit 1; }
           done
           cmp "Kotora-$R-windows-x64-setup.exe" Kotora-windows-x64-setup.exe
-          unzip -l "Kotora-$R-windows-x64.zip" | tee list
+          # The runner image has no unzip any more (December 2026): PowerShell lists the zip.
+          pwsh -NoProfile -Command "Add-Type -AssemblyName System.IO.Compression.FileSystem; \$z = [IO.Compression.ZipFile]::OpenRead('Kotora-$R-windows-x64.zip'); \$z.Entries.FullName; \$z.Dispose()" | tr -d '\r' | tee list
           for p in kotora.exe kot.exe README-WINDOWS.txt LICENSE.txt THIRD_PARTY_NOTICES.txt; do
-            grep -q " $p\$" list || { echo "::error::$p missing from the zip"; exit 1; }
+            grep -qx "$p" list || { echo "::error::$p missing from the zip"; exit 1; }
           done
           rm list
           { echo '### Files (unsigned)'; echo '```'; cat ./*.sha256; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
