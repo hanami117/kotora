@@ -31,7 +31,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use kotora_core::airing::{self, DAY_SHORT, Season, SeasonAnime, Timetable, WEEK};
 use kotora_core::schedule::{self, Airs};
-use kotora_core::service::ServiceError;
+use kotora_core::service::{ServiceError, ServiceId};
 use kotora_core::store::Store;
 use kotora_core::time::{Clock, now_unix};
 use kotora_core::{ListItem, Status, paths};
@@ -565,16 +565,18 @@ impl State {
         b.loading = true;
         b.error = None;
         let online = self.auth == Auth::SignedIn && !paths::offline_forced();
+        let service = self.service;
         let token = self.airing.generation.clone();
         let mine = token.fetch_add(1, Ordering::SeqCst) + 1;
         std::thread::spawn(move || {
             let store = Store::open(&paths::db_file()).ok();
-            let run = Run { store: store.as_ref(), now: now_unix(), force, online };
-            let mut mal = if online { crate::account::open() } else { None };
-            let signed_in = mal.is_some();
-            let mut get = |se: Season, page: u32| mal.as_mut().map_or(Err(ServiceError::SignInAgain), |m| m.season(se, page));
+            let run = Run { store: store.as_ref(), service, now: now_unix(), force, online };
+            let mut client = if online { crate::account::open_for(service) } else { None };
+            let signed_in = client.is_some();
+            let mut get = |se: Season, page: u32| client.as_mut().map_or(Err(ServiceError::SignInAgain), |m| m.season(se, page));
             let get: Option<Source> = if signed_in { Some(&mut get) } else { None };
-            let send = &mut |a: Answer| h.update_if(move |s, _| s.airing_browse_answer(a));
+            // Switched to the other service meanwhile: its answer goes with the old account.
+            let send = &mut |a: Answer| h.update_if(move |s, _| s.service == service && s.airing_browse_answer(a));
             run_browse(&run, season, get, &|| token.load(Ordering::SeqCst) == mine, send);
         });
     }
@@ -632,20 +634,20 @@ impl State {
         self.airing.loading = true;
         self.airing.error = None;
         let online = self.auth == Auth::SignedIn && !paths::offline_forced();
+        let service = self.service;
         let token = self.airing.generation.clone();
         let mine = token.load(Ordering::SeqCst);
-        let service = self.service;
         std::thread::spawn(move || {
             let store = Store::open(&paths::db_file()).ok();
-            let list = own_list(store.as_ref(), service);
-            let run = Run { store: store.as_ref(), now: now_unix(), force, online };
-            let mut mal = if online { crate::account::open() } else { None };
-            let signed_in = mal.is_some();
-            let mut get = |se: Season, page: u32| mal.as_mut().map_or(Err(ServiceError::SignInAgain), |m| m.season(se, page));
+            let run = Run { store: store.as_ref(), service, now: now_unix(), force, online };
+            let mut client = if online { crate::account::open_for(service) } else { None };
+            let signed_in = client.is_some();
+            let mut get = |se: Season, page: u32| client.as_mut().map_or(Err(ServiceError::SignInAgain), |m| m.season(se, page));
             let get: Option<Source> = if signed_in { Some(&mut get) } else { None };
-            let send = &mut |a: Answer| h.update_if(move |s, _| s.airing_answer(a));
+            // Switched to the other service meanwhile: its answer goes with the old account.
+            let send = &mut |a: Answer| h.update_if(move |s, _| s.service == service && s.airing_answer(a));
             // A season picked meanwhile has the budget: the previous season waits.
-            run_current(&run, &list, get, &|| token.load(Ordering::SeqCst) == mine, send);
+            run_current(&run, get, &|| token.load(Ordering::SeqCst) == mine, send);
             // The exact times of the list's shows (MyAnimeList), when due.
             if let (Some(st), true) = (store.as_ref(), online) {
                 crate::online::air_times(&h, st);
@@ -1019,17 +1021,12 @@ fn show_timetable(show: &SeasonAnime, exact: &HashMap<u32, kotora_core::airing::
 /// whether more follow. MyAnimeList in the app, a fake in tests.
 pub type Source<'a> = &'a mut dyn FnMut(Season, u32) -> Result<(Vec<SeasonAnime>, bool), ServiceError>;
 
-/// The list whose airing shows the page adds to the season lists: the active service's saved
-/// list. Never the other service's (the mirror keeps a copy): its ids and titles are that
-/// service's, so each of its airing shows came twice, once as a show not on the list whose
-/// link opened the wrong page (issue #9).
-fn own_list(store: Option<&Store>, service: kotora_core::service::ServiceId) -> Vec<ListItem> {
-    store.and_then(|st| st.load_list(service.name()).ok()).unwrap_or_default()
-}
-
 /// What a season worker needs besides its source.
 pub struct Run<'a> {
     pub store: Option<&'a Store>,
+    /// The service the worker started for: its saved list and season lists, and its client. Read
+    /// once, so a switch meanwhile can't mix the two services' ids.
+    pub service: ServiceId,
     pub now: i64,
     pub force: bool,
     pub online: bool,
@@ -1056,15 +1053,20 @@ fn pages(get: &mut dyn FnMut(Season, u32) -> Result<(Vec<SeasonAnime>, bool), Se
 }
 
 /// The worker of the page's own season (see [`State::airing_fetch`]), without the thread:
-/// 1. the saved copies, merged, at once (even stale ones);
-/// 2. the current season from MyAnimeList. With no saved copy of it the rows show after the first
+/// 1. the saved copies, merged with the service's own airing entries, at once (even stale ones);
+/// 2. the current season from the service. With no saved copy of it the rows show after the first
 ///    page and grow with each one; with an old copy the page keeps it until the new list is whole;
 /// 3. the previous season (the shows of it still airing) at low priority: only while `wanted`.
-pub fn run_current(run: &Run, list: &[ListItem], get: Option<Source>, wanted: &dyn Fn() -> bool, send: &mut dyn FnMut(Answer)) {
+pub fn run_current(run: &Run, get: Option<Source>, wanted: &dyn Fn() -> bool, send: &mut dyn FnMut(Answer)) {
     let (now, force) = (run.now, run.force);
+    let service = run.service.name();
     let cur = Season::of(now);
     let prev = cur.previous();
-    let saved = |se: Season| run.store.and_then(|st| st.season(crate::account::name(), se).ok().flatten());
+    // The list of the same service as the seasons: the ids must match (issue #9: the MyAnimeList
+    // list merged into AniList's seasons gave each airing show a second row, under its MAL id).
+    let list: Vec<ListItem> = run.store.and_then(|st| st.load_list(service).ok()).unwrap_or_default();
+    let list = &list[..];
+    let saved = |se: Season| run.store.and_then(|st| st.season(service, se).ok().flatten());
     let (c, p) = (saved(cur), saved(prev));
     let fresh = |se: Season, x: &Option<(Vec<SeasonAnime>, i64)>| x.as_ref().is_some_and(|(_, at)| se.is_fresh(cur, *at, now));
     let (need_c, need_p) = (force || !fresh(cur, &c), force || !fresh(prev, &p));
@@ -1081,12 +1083,12 @@ pub fn run_current(run: &Run, list: &[ListItem], get: Option<Source>, wanted: &d
     }
     if !run.online {
         if !had_any {
-            send(Answer { season: cur, shows: Vec::new(), fetched_at: None, error: Some(format!("Offline: the season lists come from {}.", crate::account::active().title())), done: true });
+            send(Answer { season: cur, shows: Vec::new(), fetched_at: None, error: Some(format!("Offline: the season lists come from {}.", run.service.title())), done: true });
         }
         return;
     }
     let Some(get) = get else {
-        return send(Answer { season: cur, shows: Vec::new(), fetched_at, error: Some(format!("Sign in to {} to see the seasons.", crate::account::active().title())), done: true });
+        return send(Answer { season: cur, shows: Vec::new(), fetched_at, error: Some(format!("Sign in to {} to see the seasons.", run.service.title())), done: true });
     };
     let fail = |e: ServiceError, fetched_at| Answer { season: cur, shows: Vec::new(), fetched_at, error: Some(crate::online::error_text(e)), done: true };
     if need_c {
@@ -1099,7 +1101,7 @@ pub fn run_current(run: &Run, list: &[ListItem], get: Option<Source>, wanted: &d
             Ok(all) => {
                 let all = all.unwrap_or_default();
                 if let Some(st) = run.store {
-                    let _ = st.save_season(crate::account::name(), cur, &all, now, &[prev]);
+                    let _ = st.save_season(service, cur, &all, now, &[prev]);
                 }
                 (c_shows, fetched_at) = (all, Some(now));
                 send(Answer { season: cur, shows: airing::merge(&c_shows, &p_shows, list), fetched_at, error: None, done: !need_p });
@@ -1115,7 +1117,7 @@ pub fn run_current(run: &Run, list: &[ListItem], get: Option<Source>, wanted: &d
         match pages(get, prev, wanted, &mut |_| {}) {
             Ok(Some(all)) => {
                 if let Some(st) = run.store {
-                    let _ = st.save_season(crate::account::name(), prev, &all, now, &[cur]);
+                    let _ = st.save_season(service, prev, &all, now, &[cur]);
                 }
                 p_shows = all;
                 send(Answer { season: cur, shows: airing::merge(&c_shows, &p_shows, list), fetched_at, error: None, done: true });
@@ -1131,7 +1133,7 @@ pub fn run_current(run: &Run, list: &[ListItem], get: Option<Source>, wanted: &d
 pub fn run_browse(run: &Run, season: Season, get: Option<Source>, wanted: &dyn Fn() -> bool, send: &mut dyn FnMut(Answer)) {
     let (now, force) = (run.now, run.force);
     let cur = Season::of(now);
-    let saved = run.store.and_then(|st| st.season(crate::account::name(), season).ok().flatten());
+    let saved = run.store.and_then(|st| st.season(run.service.name(), season).ok().flatten());
     let fresh = saved.as_ref().is_some_and(|(_, at)| season.is_fresh(cur, *at, now));
     let fetched_at = saved.as_ref().map(|(_, at)| *at);
     if let Some((shows, at)) = saved {
@@ -1142,12 +1144,12 @@ pub fn run_browse(run: &Run, season: Season, get: Option<Source>, wanted: &dyn F
     }
     if !run.online {
         if fetched_at.is_none() {
-            send(Answer { season, shows: Vec::new(), fetched_at: None, error: Some(format!("Offline: the season lists come from {}.", crate::account::active().title())), done: true });
+            send(Answer { season, shows: Vec::new(), fetched_at: None, error: Some(format!("Offline: the season lists come from {}.", run.service.title())), done: true });
         }
         return;
     }
     let Some(get) = get else {
-        return send(Answer { season, shows: Vec::new(), fetched_at, error: Some(format!("Sign in to {} to see the seasons.", crate::account::active().title())), done: true });
+        return send(Answer { season, shows: Vec::new(), fetched_at, error: Some(format!("Sign in to {} to see the seasons.", run.service.title())), done: true });
     };
     let mut partial = |v: &[SeasonAnime]| {
         if fetched_at.is_none() {
@@ -1157,7 +1159,7 @@ pub fn run_browse(run: &Run, season: Season, get: Option<Source>, wanted: &dyn F
     match pages(get, season, wanted, &mut partial) {
         Ok(Some(all)) => {
             if let Some(st) = run.store {
-                let _ = st.save_season(crate::account::name(), season, &all, now, &[cur, cur.previous()]);
+                let _ = st.save_season(run.service.name(), season, &all, now, &[cur, cur.previous()]);
             }
             send(Answer { season, shows: all, fetched_at: Some(now), error: None, done: true });
         }
@@ -3188,9 +3190,9 @@ mod fetch_tests {
     fn run_current_with(src: &Slow, store: &Store, force: bool) -> Vec<Seen> {
         let t0 = Instant::now();
         let seen = RefCell::new(Vec::new());
-        let run = Run { store: Some(store), now: NOW, force, online: true };
+        let run = Run { store: Some(store), service: ServiceId::Mal, now: NOW, force, online: true };
         let mut get = |se, pg| src.get(se, pg);
-        run_current(&run, &[], Some(&mut get), &|| true, &mut |a: Answer| {
+        run_current(&run, Some(&mut get), &|| true, &mut |a: Answer| {
             seen.borrow_mut().push(Seen { calls: src.calls.get(), at: t0.elapsed(), shows: a.shows.len(), done: a.done, fetched: a.fetched_at, error: a.error });
         });
         seen.into_inner()
@@ -3198,38 +3200,6 @@ mod fetch_tests {
 
     fn cur() -> Season {
         Season::of(NOW)
-    }
-
-    /// Issue #9: an AniList account with the MyAnimeList mirror on has both lists saved. The page
-    /// added the MyAnimeList one's airing shows, so each came twice: by its AniList id (the season
-    /// list) and by its MyAnimeList id, as a show not on the list.
-    #[test]
-    fn the_page_adds_the_active_services_own_list() {
-        use kotora_core::service::ServiceId;
-        let airing = |id: u32| ListItem {
-            media: kotora_core::Media { id, title: "Glass Lantern Club".into(), format: "tv".into(), air_status: "currently_airing".into(), ..Default::default() },
-            status: Status::Watching,
-            progress: 3,
-            score: None,
-            rewatching: false,
-            times_rewatched: 0,
-            volumes: 0,
-            updated_at: 1,
-        };
-        let mut store = Store::open_memory().unwrap();
-        // The same show on both lists, by each service's id.
-        store.replace_list("anilist", &[airing(700)], 1).unwrap();
-        store.replace_list("mal", &[airing(50_700)], 1).unwrap();
-        let ids = |v: &[ListItem]| v.iter().map(|it| it.media.id).collect::<Vec<_>>();
-        assert_eq!(ids(&own_list(Some(&store), ServiceId::AniList)), [700]);
-        assert_eq!(ids(&own_list(Some(&store), ServiceId::Mal)), [50_700]);
-        assert!(own_list(None, ServiceId::AniList).is_empty());
-        // AniList's season list has it: the page lists it once.
-        let mut season = |_: Season, _: u32| Ok::<_, ServiceError>((vec![SeasonAnime { id: 700, title: "Glass Lantern Club".into(), air_status: "currently_airing".into(), members: Some(10), ..Default::default() }], false));
-        let run = Run { store: Some(&store), now: NOW, force: true, online: true };
-        let shown = RefCell::new(Vec::new());
-        run_current(&run, &own_list(Some(&store), ServiceId::AniList), Some(&mut season), &|| true, &mut |a: Answer| *shown.borrow_mut() = a.shows.iter().map(|x| x.id).collect());
-        assert_eq!(shown.into_inner(), [700]);
     }
 
     #[test]
@@ -3297,10 +3267,10 @@ mod fetch_tests {
         let store = Store::open_memory().unwrap();
         let src = Slow::new(1);
         let picked = Cell::new(false);
-        let run = Run { store: Some(&store), now: NOW, force: false, online: true };
+        let run = Run { store: Some(&store), service: ServiceId::Mal, now: NOW, force: false, online: true };
         let mut get = |se, pg| src.get(se, pg);
         let mut last = None;
-        run_current(&run, &[], Some(&mut get), &|| !picked.get(), &mut |a: Answer| {
+        run_current(&run, Some(&mut get), &|| !picked.get(), &mut |a: Answer| {
             picked.set(a.shows.len() == 400);
             last = Some(a);
         });
@@ -3332,12 +3302,72 @@ mod fetch_tests {
             if n == 3 { Err(ServiceError::Offline("down".into())) } else { Ok(page_of(se, pg, false)) }
         };
         let seen = RefCell::new(Vec::new());
-        let run = Run { store: Some(&store), now: NOW, force: false, online: true };
-        run_current(&run, &[], Some(&mut get), &|| true, &mut |a: Answer| seen.borrow_mut().push((a.shows.len(), a.error, a.done)));
+        let run = Run { store: Some(&store), service: ServiceId::Mal, now: NOW, force: false, online: true };
+        run_current(&run, Some(&mut get), &|| true, &mut |a: Answer| seen.borrow_mut().push((a.shows.len(), a.error, a.done)));
         let seen = seen.into_inner();
         assert_eq!(seen[..2].iter().map(|x| x.0).collect::<Vec<_>>(), [100, 200]);
         assert_eq!(seen[2], (0, Some("Can't reach MyAnimeList.".into()), true));
         assert!(store.season("mal", cur()).unwrap().is_none(), "a partial list is never saved");
+    }
+
+    /// An airing show on a saved list: `id` on that service.
+    fn airing_item(id: u32, title: &str) -> ListItem {
+        let media = kotora_core::Media { id, title: title.into(), air_status: "currently_airing".into(), ..Default::default() };
+        ListItem { media, status: Status::Watching, progress: 11, score: None, rewatching: false, times_rewatched: 0, volumes: 0, updated_at: 1 }
+    }
+
+    /// Issue #9: an AniList account that has a MyAnimeList list saved too (the mirror, or a
+    /// switch). The page merged the MyAnimeList list into AniList's seasons, so each airing show
+    /// came twice: AniList's row and a MAL row under its MAL id, opened as an AniList id.
+    #[test]
+    fn the_seasons_merge_only_the_same_services_list() {
+        let mut store = Store::open_memory().unwrap();
+        // The same show: AniList 189123, MyAnimeList 61323. A list-only one on each service.
+        store.replace_list("anilist", &[airing_item(189_123, "Ao no Hako Season 2"), airing_item(500_001, "Only on AniList")], 1).unwrap();
+        store.replace_list("mal", &[airing_item(61_323, "Ao no Hako Season 2 (MAL)"), airing_item(600_001, "Only on MAL")], 1).unwrap();
+        let season = |id: u32| SeasonAnime { id, title: "Ao no Hako Season 2".into(), members: Some(1000), air_status: "currently_airing".into(), ..Default::default() };
+        let ids = |service: ServiceId, show: u32| {
+            let mut get = |se: Season, _pg: u32| Ok((if se == cur() { vec![season(show)] } else { Vec::new() }, false));
+            let run = Run { store: Some(&store), service, now: NOW, force: true, online: true };
+            let mut last = None;
+            run_current(&run, Some(&mut get), &|| true, &mut |a: Answer| last = Some(a));
+            let mut v: Vec<u32> = last.unwrap().shows.iter().map(|a| a.id).collect();
+            v.sort_unstable();
+            v
+        };
+        assert_eq!(ids(ServiceId::AniList, 189_123), [189_123, 500_001], "AniList ids only, one row per show");
+        assert_eq!(ids(ServiceId::Mal, 61_323), [61_323, 600_001], "MyAnimeList ids only");
+        // Each service's seasons are saved under its own name.
+        assert_eq!(store.season("anilist", cur()).unwrap().map(|(v, _)| v[0].id), Some(189_123));
+        assert_eq!(store.season("mal", cur()).unwrap().map(|(v, _)| v[0].id), Some(61_323));
+        // The saved copies (no request) take the same list.
+        let run = Run { store: Some(&store), service: ServiceId::AniList, now: NOW, force: false, online: false };
+        let mut first = None;
+        run_current(&run, None, &|| true, &mut |a: Answer| first = first.take().or(Some(a)));
+        let mut v: Vec<u32> = first.unwrap().shows.iter().map(|a| a.id).collect();
+        v.sort_unstable();
+        assert_eq!(v, [189_123, 500_001]);
+    }
+
+    /// The page with an AniList season, the AniList list and the MyAnimeList list both saved: the
+    /// week has one line for the show, with its AniList id (issue #9).
+    #[test]
+    fn an_anilist_week_has_one_line_per_show() {
+        let mut store = Store::open_memory().unwrap();
+        store.replace_list("anilist", &[airing_item(189_123, "Ao no Hako Season 2")], 1).unwrap();
+        store.replace_list("mal", &[airing_item(61_323, "Ao no Hako Season 2 (MAL)")], 1).unwrap();
+        let show = SeasonAnime { id: 189_123, title: "Ao no Hako Season 2".into(), members: Some(1000), air_status: "currently_airing".into(), ..Default::default() };
+        let mut get = |se: Season, _pg: u32| Ok((if se == cur() { vec![show.clone()] } else { Vec::new() }, false));
+        let run = Run { store: Some(&store), service: ServiceId::AniList, now: NOW, force: true, online: true };
+        let mut last = None;
+        run_current(&run, Some(&mut get), &|| true, &mut |a: Answer| last = Some(a));
+        let mut s = State::fake();
+        s.service = ServiceId::AniList;
+        s.fixed_now = Some(NOW);
+        s.airing_answer(last.unwrap());
+        assert!(s.airing.find(61_323).is_none(), "no row under the MyAnimeList id");
+        let cards: Vec<u32> = s.airing.cards.iter().map(|c| s.airing.shown()[c.show].id).collect();
+        assert_eq!(cards, [189_123]);
     }
 
     #[test]
@@ -3346,7 +3376,7 @@ mod fetch_tests {
         let src = Slow::new(20);
         let season = cur().shift(-3);
         let seen = RefCell::new(Vec::new());
-        let run = Run { store: Some(&store), now: NOW, force: false, online: true };
+        let run = Run { store: Some(&store), service: ServiceId::Mal, now: NOW, force: false, online: true };
         let mut get = |se, pg| src.get(se, pg);
         run_browse(&run, season, Some(&mut get), &|| true, &mut |a: Answer| seen.borrow_mut().push((src.calls.get(), a.shows.len(), a.done)));
         assert_eq!(seen.into_inner(), [(1, 100, false), (2, 200, false), (3, 300, false), (4, 400, true)]);
@@ -3394,8 +3424,8 @@ mod fetch_tests {
         let t1 = Instant::now();
         let first = Cell::new(None);
         let whole = Cell::new(None);
-        let run = Run { store: Some(&store), now: NOW, force: false, online: true };
-        run_current(&run, &[], Some(&mut paced2), &|| true, &mut |a: Answer| {
+        let run = Run { store: Some(&store), service: ServiceId::Mal, now: NOW, force: false, online: true };
+        run_current(&run, Some(&mut paced2), &|| true, &mut |a: Answer| {
             if first.get().is_none() && !a.shows.is_empty() {
                 first.set(Some(t1.elapsed()));
             }

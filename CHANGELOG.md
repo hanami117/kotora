@@ -4,6 +4,13 @@ All notable changes to Kotora. Versions follow [semantic versioning](https://sem
 
 ## [Unreleased]
 
+### Fixed
+- **Airing, switching between MyAnimeList and AniList while the page loads** (the rest of
+  [#9](https://github.com/hanami117/kotora/issues/9)): the page now reads the service once when it starts loading
+  the seasons and uses it for the list, the saved season lists and the requests. A switch meanwhile no longer shows
+  or saves one service's seasons under the other's, and the answer for the service you left is dropped. The same
+  for browsing other seasons.
+
 ## [0.6.2] - 2026-12-21
 
 ### Fixed
