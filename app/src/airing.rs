@@ -634,9 +634,10 @@ impl State {
         let online = self.auth == Auth::SignedIn && !paths::offline_forced();
         let token = self.airing.generation.clone();
         let mine = token.load(Ordering::SeqCst);
+        let service = self.service;
         std::thread::spawn(move || {
             let store = Store::open(&paths::db_file()).ok();
-            let list = store.as_ref().and_then(|st| st.load_list("mal").ok()).unwrap_or_default();
+            let list = own_list(store.as_ref(), service);
             let run = Run { store: store.as_ref(), now: now_unix(), force, online };
             let mut mal = if online { crate::account::open() } else { None };
             let signed_in = mal.is_some();
@@ -1017,6 +1018,14 @@ fn show_timetable(show: &SeasonAnime, exact: &HashMap<u32, kotora_core::airing::
 /// Where season pages come from: a season and a page number (from 0) give that page's anime and
 /// whether more follow. MyAnimeList in the app, a fake in tests.
 pub type Source<'a> = &'a mut dyn FnMut(Season, u32) -> Result<(Vec<SeasonAnime>, bool), ServiceError>;
+
+/// The list whose airing shows the page adds to the season lists: the active service's saved
+/// list. Never the other service's (the mirror keeps a copy): its ids and titles are that
+/// service's, so each of its airing shows came twice, once as a show not on the list whose
+/// link opened the wrong page (issue #9).
+fn own_list(store: Option<&Store>, service: kotora_core::service::ServiceId) -> Vec<ListItem> {
+    store.and_then(|st| st.load_list(service.name()).ok()).unwrap_or_default()
+}
 
 /// What a season worker needs besides its source.
 pub struct Run<'a> {
@@ -3189,6 +3198,38 @@ mod fetch_tests {
 
     fn cur() -> Season {
         Season::of(NOW)
+    }
+
+    /// Issue #9: an AniList account with the MyAnimeList mirror on has both lists saved. The page
+    /// added the MyAnimeList one's airing shows, so each came twice: by its AniList id (the season
+    /// list) and by its MyAnimeList id, as a show not on the list.
+    #[test]
+    fn the_page_adds_the_active_services_own_list() {
+        use kotora_core::service::ServiceId;
+        let airing = |id: u32| ListItem {
+            media: kotora_core::Media { id, title: "Glass Lantern Club".into(), format: "tv".into(), air_status: "currently_airing".into(), ..Default::default() },
+            status: Status::Watching,
+            progress: 3,
+            score: None,
+            rewatching: false,
+            times_rewatched: 0,
+            volumes: 0,
+            updated_at: 1,
+        };
+        let mut store = Store::open_memory().unwrap();
+        // The same show on both lists, by each service's id.
+        store.replace_list("anilist", &[airing(700)], 1).unwrap();
+        store.replace_list("mal", &[airing(50_700)], 1).unwrap();
+        let ids = |v: &[ListItem]| v.iter().map(|it| it.media.id).collect::<Vec<_>>();
+        assert_eq!(ids(&own_list(Some(&store), ServiceId::AniList)), [700]);
+        assert_eq!(ids(&own_list(Some(&store), ServiceId::Mal)), [50_700]);
+        assert!(own_list(None, ServiceId::AniList).is_empty());
+        // AniList's season list has it: the page lists it once.
+        let mut season = |_: Season, _: u32| Ok::<_, ServiceError>((vec![SeasonAnime { id: 700, title: "Glass Lantern Club".into(), air_status: "currently_airing".into(), members: Some(10), ..Default::default() }], false));
+        let run = Run { store: Some(&store), now: NOW, force: true, online: true };
+        let shown = RefCell::new(Vec::new());
+        run_current(&run, &own_list(Some(&store), ServiceId::AniList), Some(&mut season), &|| true, &mut |a: Answer| *shown.borrow_mut() = a.shows.iter().map(|x| x.id).collect());
+        assert_eq!(shown.into_inner(), [700]);
     }
 
     #[test]
