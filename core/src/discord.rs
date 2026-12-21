@@ -11,7 +11,8 @@
 //! [`RETRY`] when it isn't, sends at most [`BURST`] updates per [`MIN_GAP`] (Discord rate-limits
 //! activity updates; a pause or a seek right after another update still goes out at once, and
 //! what comes faster than that is merged into the latest), and clears the status when told to
-//! or at [`Worker::stop`].
+//! or at [`Worker::stop`]. [`SETTLE`] after the last update it sends that one once more: some
+//! clients apply updates out of order (below), and the repeat puts the right one back.
 
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
@@ -31,6 +32,12 @@ pub const MIN_GAP: Duration = Duration::from_secs(15);
 /// that follows another update (the start of a file, a resume) reaches Discord at once and its
 /// clock never runs on while the video is stopped.
 pub const BURST: usize = 3;
+/// The last update goes out once more this long after it was sent, when nothing newer followed.
+/// GoofCord and other clients that run Vencord's WebRichPresence (arRPC) handle each update on
+/// its own: a status with a new cover waits for an image lookup, a clear doesn't. A clear sent
+/// right after a status (a short clip, closed at once) landed first, and the status stayed for
+/// hours with nothing playing. The repeat comes after the lookup, so the last word is the right one.
+pub const SETTLE: Duration = Duration::from_secs(5);
 
 /// The Discord Application ID built in (a placeholder). TODO(release): create the Application at
 /// discord.com/developers, upload the assets named in `docs/DISCORD.md`, paste its ID here.
@@ -336,11 +343,13 @@ pub struct Timing {
     pub min_gap: Duration,
     /// ...and how many updates fit in it.
     pub burst: usize,
+    /// The last update is sent again this long after it, when nothing newer went out ([`SETTLE`]).
+    pub settle: Duration,
 }
 
 impl Default for Timing {
     fn default() -> Self {
-        Timing { retry: RETRY, min_gap: MIN_GAP, burst: BURST }
+        Timing { retry: RETRY, min_gap: MIN_GAP, burst: BURST, settle: SETTLE }
     }
 }
 
@@ -380,6 +389,8 @@ fn run(client_id: &str, mut connect: Connector, t: Timing, rx: &Receiver<Cmd>) {
     // When the updates inside the rate window went out (oldest first).
     let mut sent: VecDeque<Instant> = VecDeque::new();
     let mut next_try = Instant::now();
+    // When the last update goes out once more (`Timing::settle`); `None`: done, or nothing sent.
+    let mut again: Option<Instant> = None;
     loop {
         // When there is something to do: connect, send the wanted status, or nothing.
         let dirty = !same(&shown, &want);
@@ -392,6 +403,7 @@ fn run(client_id: &str, mut connect: Connector, t: Timing, rx: &Receiver<Cmd>) {
                         conn = Some(c);
                         // A new connection starts with no status.
                         shown = None;
+                        again = None;
                         continue;
                     }
                     // Quiet: Discord isn't running (or isn't ready); look again later.
@@ -400,7 +412,9 @@ fn run(client_id: &str, mut connect: Connector, t: Timing, rx: &Receiver<Cmd>) {
             }
             wait = wait.min(next_try.saturating_duration_since(Instant::now()));
         }
-        if let Some(c) = conn.as_mut().filter(|_| dirty) {
+        // Something new to send, or the last update once more when it is due.
+        let repeat = !dirty && again.is_some_and(|at| now >= at);
+        if let Some(c) = conn.as_mut().filter(|_| dirty || repeat) {
             // A clear is never held back; an update waits for the rate limit.
             while sent.front().is_some_and(|s| now.duration_since(*s) >= t.min_gap) {
                 sent.pop_front();
@@ -411,6 +425,7 @@ fn run(client_id: &str, mut connect: Connector, t: Timing, rx: &Receiver<Cmd>) {
                     Ok(()) => {
                         shown = want.clone();
                         sent.push_back(Instant::now());
+                        again = (!repeat).then(|| Instant::now() + t.settle);
                     }
                     Err(_) => {
                         conn = None;
@@ -423,6 +438,8 @@ fn run(client_id: &str, mut connect: Connector, t: Timing, rx: &Receiver<Cmd>) {
             if let Some(oldest) = sent.front() {
                 wait = wait.min(t.min_gap.saturating_sub(now.duration_since(*oldest)));
             }
+        } else if let Some(at) = again.filter(|_| conn.is_some()) {
+            wait = wait.min(at.saturating_duration_since(now));
         }
         match rx.recv_timeout(wait.max(Duration::from_millis(1))) {
             Ok(Cmd::Set(a)) => {
@@ -631,9 +648,12 @@ mod tests {
         }
     }
 
+    /// No repeat while a test runs (the tests below count the updates sent).
+    const NEVER: Duration = Duration::from_secs(3600);
+
     #[cfg(unix)]
     fn quick() -> Timing {
-        Timing { retry: Duration::from_millis(60), min_gap: Duration::from_millis(40), burst: 1 }
+        Timing { retry: Duration::from_millis(60), min_gap: Duration::from_millis(40), burst: 1, settle: NEVER }
     }
 
     #[cfg(unix)]
@@ -675,11 +695,44 @@ mod tests {
         assert_eq!(*s.accepted.lock().unwrap(), 1);
     }
 
+    /// GoofCord (Vencord's WebRichPresence) applied a clear before the status sent just before
+    /// it, whose cover it was still looking up: the status stayed with nothing playing. The last
+    /// update goes out once more after `settle`, and only once.
+    #[cfg(unix)]
+    #[test]
+    fn the_last_update_is_sent_once_more_after_it_settles() {
+        let s = fake::serve("settle");
+        let t = Timing { settle: Duration::from_millis(300), ..quick() };
+        let w = Worker::start("1".into(), fake::connector(s.path.clone()), t);
+        w.set(Some(act("Short Clip")));
+        fake::wait_for("the status", || sets(&s).len() == 1);
+        let t0 = Instant::now();
+        w.set(None);
+        fake::wait_for("the clear", || sets(&s).len() == 2);
+        fake::wait_for("the clear once more", || sets(&s).len() == 3);
+        assert!(t0.elapsed() >= Duration::from_millis(250), "after the settle time");
+        assert!(sets(&s)[1]["args"]["activity"].is_null() && sets(&s)[2]["args"]["activity"].is_null());
+        std::thread::sleep(Duration::from_millis(700));
+        assert_eq!(sets(&s).len(), 3, "once, not again and again");
+        // A status is repeated too; a newer update before the repeat moves it on.
+        w.set(Some(act("Title A")));
+        fake::wait_for("A", || sets(&s).len() == 4);
+        w.set(Some(act("Title B")));
+        fake::wait_for("B", || sets(&s).len() == 5);
+        fake::wait_for("B once more", || sets(&s).len() == 6);
+        assert_eq!(sets(&s)[5]["args"]["activity"]["details"], "Title B", "only the last one is repeated");
+        std::thread::sleep(Duration::from_millis(700));
+        assert_eq!(sets(&s).len(), 6);
+        // Stop: the status that shows is cleared, as before.
+        w.stop(Duration::from_secs(2));
+        assert!(sets(&s).last().unwrap()["args"]["activity"].is_null());
+    }
+
     #[cfg(unix)]
     #[test]
     fn updates_wait_for_the_rate_limit() {
         let s = fake::serve("gap");
-        let t = Timing { retry: Duration::from_millis(60), min_gap: Duration::from_millis(300), burst: 1 };
+        let t = Timing { retry: Duration::from_millis(60), min_gap: Duration::from_millis(300), burst: 1, settle: NEVER };
         let w = Worker::start("1".into(), fake::connector(s.path.clone()), t);
         w.set(Some(act("Title A")));
         fake::wait_for("first", || sets(&s).len() == 1);
@@ -696,7 +749,7 @@ mod tests {
     #[test]
     fn a_burst_lets_a_pause_through_and_the_rest_is_merged() {
         let s = fake::serve("burst");
-        let t = Timing { retry: Duration::from_millis(60), min_gap: Duration::from_millis(400), burst: 3 };
+        let t = Timing { retry: Duration::from_millis(60), min_gap: Duration::from_millis(400), burst: 3, settle: NEVER };
         let w = Worker::start("1".into(), fake::connector(s.path.clone()), t);
         let with = |n: &str, start: Option<i64>, end: Option<i64>| {
             let mut a = act(n);
@@ -787,7 +840,7 @@ mod tests {
 
     #[test]
     fn nothing_listening_is_just_an_error() {
-        let c = Worker::start("1".into(), Box::new(|| Err(io::Error::new(io::ErrorKind::NotFound, "no"))), Timing { retry: Duration::from_millis(10), min_gap: Duration::from_millis(10), burst: 1 });
+        let c = Worker::start("1".into(), Box::new(|| Err(io::Error::new(io::ErrorKind::NotFound, "no"))), Timing { retry: Duration::from_millis(10), min_gap: Duration::from_millis(10), burst: 1, settle: NEVER });
         c.set(Some(act("Title A")));
         std::thread::sleep(Duration::from_millis(50));
         c.stop(Duration::from_secs(1));

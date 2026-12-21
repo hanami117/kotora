@@ -25,6 +25,10 @@ when it is off, Kotora starts nothing for it.
   or numbering across seasons moved the episode to. A match that only a search found (Now Playing says "Not on
   your list") is not shown: it can be a guess. Add it to your list and it shows.
 - The status is cleared when nothing plays or is read, when you turn the switch off and when Kotora quits.
+- Five seconds after the last update, Kotora sends it once more. Clients built on Vencord's WebRichPresence
+  (arRPC: GoofCord, Vesktop with it on) handle each update on its own, and a clear sent right after a status
+  with a new cover could land before it: the status then stayed with nothing playing. The repeat fixes the
+  order. Discord's own app shows no difference.
 - Options: show the cover; show a button ("View on AniList" or "View on MyAnimeList"; you don't see your own
   buttons, others do); hide while paused or idle; hide the title (shows "Watching anime", no cover, no button).
 - `config.toml`:
