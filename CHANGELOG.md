@@ -19,6 +19,12 @@ All notable changes to Kotora. Versions follow [semantic versioning](https://sem
 - Statistics count a film (or a last episode) added as Completed from Now Playing as watched that day.
 
 ### Fixed
+- **A season that has a name and no number was taken for another season.** A file like
+  `Paper.Crane.Detective.S04E01.Noon.Bell.Road` came out as some other season: no title says "season 4", and the name
+  after the episode number was ignored. Kotora now matches the series and that name together, on your list and in
+  your folders, and when the anime isn't on your list a second search asks for that name. The season's other files,
+  which may only have their own episode's title, are then offered as the same anime. An episode's own title changes
+  nothing.
 - An anime added from its details page while it played kept its "Not on your list" card, and one removed while it
   played was not looked up again.
 - A notification asking about an anime goes when you pick another one in "Wrong anime…" or say "Not an anime".

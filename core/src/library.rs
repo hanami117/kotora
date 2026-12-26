@@ -94,6 +94,8 @@ impl FileRow {
             title: self.title.clone(),
             episode: self.episode,
             season: self.season,
+            // Not kept in the row: [`Index::build`] reads it from the name when it matters.
+            subtitle: None,
             group: self.group.clone(),
             resolution: None,
             overall: None,
@@ -334,7 +336,10 @@ impl Index {
         let mut idx = Index::default();
         // Per title key: the sure match, and whether an unsure one is on the list (worth a look
         // with the file's episode).
-        let mut per_key: HashMap<String, (Option<u32>, bool)> = HashMap::new();
+        // and the subtitles the list has for the series: a file with one of them is matched with
+        // it, once per subtitle ("Show - S06E01 - Steel Harbor" is "Show: Steel Harbor").
+        let mut per_key: HashMap<String, (Option<u32>, bool, HashSet<String>)> = HashMap::new();
+        let mut per_subtitle: HashMap<(String, String), Option<u32>> = HashMap::new();
         for r in rows {
             if r.title.is_empty() {
                 idx.unmatched += 1;
@@ -342,18 +347,36 @@ impl Index {
             }
             let mut p = r.parsed();
             let key = p.key();
-            let (id, maybe) = *per_key.entry(key.clone()).or_insert_with(|| {
+            let (id, maybe, subtitles) = &*per_key.entry(key.clone()).or_insert_with(|| {
                 // The title alone: an episode past the count is the relations' business below.
                 let bare = Parsed { episode: None, ..p.clone() };
+                let subtitles = recognize::subtitles_on_list(&bare, items);
                 match recognize::on_list(&bare, items, &cached(&key), rel) {
-                    Some(Found::List { media_id, sure: true, .. }) => (Some(media_id), false),
+                    Some(Found::List { media_id, sure: true, .. }) => (Some(media_id), false, subtitles),
                     other => match cached(&key) {
-                        // A search found it on the list before (the playing file): good enough.
-                        Some((id, src, _)) if src == "search" && items.iter().any(|it| it.media.id == id) => (Some(id), false),
-                        _ => (None, matches!(other, Some(Found::List { .. }))),
+                        // A search found it on the list before, or another file of the season did
+                        // (the playing file): good enough.
+                        Some((id, src, _)) if (src == "search" || src == recognize::FROM_SEASON) && items.iter().any(|it| it.media.id == id) => (Some(id), false, subtitles),
+                        _ => (None, matches!(other, Some(Found::List { .. })), subtitles),
                     },
                 }
             });
+            let (id, maybe) = (*id, *maybe);
+            let mut by_subtitle = || {
+                if subtitles.is_empty() {
+                    return None;
+                }
+                let file = recognize::parse(&r.path)?;
+                let subtitle = recognize::subtitle(&file).filter(|s| subtitles.contains(s))?;
+                *per_subtitle.entry((key.clone(), subtitle)).or_insert_with(|| {
+                    let with = Parsed { episode: None, subtitle: file.subtitle, ..p.clone() };
+                    match recognize::on_list(&with, items, &cached(&key), rel) {
+                        Some(Found::List { media_id, sure: true, .. }) => Some(media_id),
+                        _ => None,
+                    }
+                })
+            };
+            let id = by_subtitle().or(id);
             // No sure match by the title alone: this file's episode may make it sure (a chain
             // that places it: "Show - 22" for "Show Part 2").
             let with_episode = || if maybe && p.episode.is_some() { recognize::on_list(&p, items, &cached(&key), rel) } else { None };

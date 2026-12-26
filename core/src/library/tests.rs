@@ -172,6 +172,28 @@ fn the_users_pick_wins() {
     assert!(Index::build(&r, &items, &ignored, &Relations::default()).by_media.is_empty());
 }
 
+/// "S04E01 Noon Bell Road" where the list has "Paper Crane Detective: Noon Bell Road": that file
+/// by itself, the season's others once the playing file has said so.
+#[test]
+fn a_season_named_by_its_subtitle() {
+    let items = vec![
+        item(1, "Paper Crane Detective", Status::Completed, 12, 0),
+        item(2, "Paper Crane Detective: The Glass Harbor", Status::Completed, 12, 0),
+        item(3, "Paper Crane Detective: Noon Bell Road", Status::Watching, 0, 0),
+    ];
+    let r = rows(&[
+        ("/a", "/a/Paper.Crane.Detective.S04E01.Noon.Bell.Road.1080p.WEB.mkv"),
+        ("/a", "/a/Paper.Crane.Detective.S04E02.A.Quiet.Morning.1080p.WEB.mkv"),
+        ("/a", "/a/Paper.Crane.Detective.S02E05.The.Glass.Harbor.1080p.WEB.mkv"),
+        ("/a", "/a/Paper.Crane.Detective.S01E07.The.Lost.Ticket.1080p.WEB.mkv"),
+    ]);
+    let idx = Index::build(&r, &items, &none, &Relations::default());
+    assert_eq!((idx.episodes(3), idx.episodes(2), idx.episodes(1), idx.unmatched), (vec![1], vec![5], vec![7], 1));
+    let kept = |key: &str| (key == r[0].parsed().key()).then(|| (3, recognize::FROM_SEASON.to_string(), String::new()));
+    let idx = Index::build(&r, &items, &kept, &Relations::default());
+    assert_eq!((idx.episodes(3), idx.unmatched), (vec![1, 2], 0));
+}
+
 #[test]
 fn relations_move_episodes_numbered_on() {
     let rel = Relations::parse("::meta\n- version: 1.3.0\n\n::rules\n- 31240|30654|31240:14-25 -> 42203|38734|42203:1-12\n").unwrap();

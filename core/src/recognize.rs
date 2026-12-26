@@ -11,8 +11,12 @@
 //!    title and season is a sure match, also when the file's title is the start of the list's
 //!    ("Yakusou S03" for "Yakusou no Sasayaki 3rd Season"). Another season never matches; a
 //!    close title (letter pairs, Sørensen–Dice) is unsure and asks.
-//! 4. Nothing on the list: one service search, cached for 30 days. A hit on the list is unsure;
-//!    a hit elsewhere is shown as "not on your list" (adding comes later, v0.4).
+//!    A season may be named by words and not by its number: "Yakusou - S03E01 - The Glass Harbor"
+//!    is "Yakusou: The Glass Harbor", though nothing there says season 3 ([`by_subtitle`]).
+//! 4. Nothing on the list: one service search, cached for 30 days, and a second one for the
+//!    words after the episode number when the first names neither them nor the season
+//!    ([`second_search`]). A hit on the list is unsure; a hit elsewhere is shown as "not on your
+//!    list", and asked about when the file is named after it ([`names`]).
 //!
 //! 5. anime-relations ([`redirect`], [`relations`]): an episode numbered on past a season's end
 //!    ("Season 2 - 15") moves to the anime it belongs to ("2nd Season Part 2", episode 2), as in
@@ -41,6 +45,9 @@ pub struct Parsed {
     pub title: String,
     pub episode: Option<u32>,
     pub season: Option<u32>,
+    /// What the name says after the episode number: the episode's own title, or the season's
+    /// ("S06E01 STEEL HARBOR"). It only ever adds a match ([`by_subtitle`]).
+    pub subtitle: Option<String>,
     pub group: Option<String>,
     pub resolution: Option<String>,
     /// The file's own episode number when it counts across seasons ([`chain`]): `episode` is
@@ -86,6 +93,7 @@ fn parse_name(name: &str) -> Parsed {
         title: first(ElementKind::Title).unwrap_or_default(),
         episode,
         season: first(ElementKind::Season).and_then(|s| last_number(&s)),
+        subtitle: first(ElementKind::EpisodeTitle),
         group: first(ElementKind::ReleaseGroup),
         resolution: first(ElementKind::VideoResolution),
         overall: None,
@@ -289,15 +297,58 @@ fn seasons_of<'a>(titles: impl Iterator<Item = &'a str>) -> Vec<u32> {
 }
 
 /// The file names a season and the entry is another season: "S03E07" against "Yakusou no
-/// Sasayaki" (season 1).
+/// Sasayaki" (season 1). Not when the file names the entry by its subtitle.
 pub fn season_conflict(p: &Parsed, item: &ListItem) -> bool {
-    file_season(p).is_some_and(|s| !seasons_of(item.media.all_titles()).contains(&s))
+    file_season(p).is_some_and(|s| !seasons_of(item.media.all_titles()).contains(&s)) && !by_subtitle(p, item.media.all_titles())
+}
+
+/// The words of a normalised subtitle that name a season: "part 7 steel harbor" is "steel
+/// harbor". `None` for what any series may have: one word ("final", "movie"), or a season or
+/// part number alone ("part 2", "2nd season").
+fn season_name(norm: &str) -> Option<&str> {
+    let name = match norm.strip_prefix("part ") {
+        Some(rest) => rest.split_once(' ').filter(|(n, _)| n.parse::<u32>().is_ok() || roman(n).is_some())?.1,
+        None => norm,
+    };
+    (name.contains(' ') && split_season(name).1.is_none()).then_some(name)
+}
+
+/// The file's subtitle, normalised, when it may name a season.
+pub fn subtitle(p: &Parsed) -> Option<String> {
+    season_name(&normalize(p.subtitle.as_deref()?)).map(str::to_string)
+}
+
+/// What a normalised title adds to the series' `base`, before or after it: "steel harbor" for
+/// "yakusou part 7 steel harbor" and for "steel harbor yakusou".
+fn added<'a>(base: &str, title: &'a str) -> Option<&'a str> {
+    let after = title.strip_prefix(base).and_then(|r| r.strip_prefix(' '));
+    let before = || title.strip_suffix(base).and_then(|r| r.strip_suffix(' '));
+    after.or_else(before).and_then(season_name)
+}
+
+/// Whether one of these titles of an anime is the file's title and subtitle together, whole:
+/// "Yakusou - S06E01 - Steel Harbor" is "Yakusou Part 6: Steel Harbor" and "Steel Harbor:
+/// Yakusou". An episode's own title is no anime's, so it matches nothing. An anime whose titles
+/// give it a number, and not the file's, is another season all the same.
+pub fn by_subtitle<'a>(p: &Parsed, titles: impl Iterator<Item = &'a str> + Clone) -> bool {
+    Wanted::of(p).by_subtitle(titles)
+}
+
+/// The subtitles the list has for the file's series ([`subtitle`] of a file may be one of them).
+/// For many files of one series: only a file with one of these is worth matching on its own.
+pub fn subtitles_on_list(p: &Parsed, items: &[ListItem]) -> std::collections::HashSet<String> {
+    let base = split_season(&normalize(&p.title)).0;
+    items.iter().flat_map(|it| it.media.all_titles()).filter_map(|t| added(&base, &normalize(t)).map(str::to_string)).collect()
 }
 
 /// The shortest base title a prefix match accepts ("Yaku" is too short to mean a series).
 const PREFIX_MIN: usize = 4;
 /// A prefix match in the file's season: sure when alone, below a whole title's 1.0.
 const PREFIX_SURE: f32 = 0.99;
+
+/// The file's title and subtitle together: surer than the start of a title, below the whole
+/// title in the file's season.
+const SUBTITLE_SURE: f32 = 0.995;
 
 /// A prefix match when the file names no season.
 const PREFIX_ASK: f32 = 0.9;
@@ -309,18 +360,30 @@ struct Wanted {
     /// The season the file names.
     named: Option<u32>,
     season: u32,
+    subtitle: Option<String>,
 }
 
 impl Wanted {
     fn of(p: &Parsed) -> Wanted {
         let (base, _) = split_season(&normalize(&p.title));
         let named = file_season(p);
-        Wanted { prefix: format!("{base} "), base, named, season: named.unwrap_or(1) }
+        Wanted { prefix: format!("{base} "), base, named, season: named.unwrap_or(1), subtitle: subtitle(p) }
+    }
+
+    fn by_subtitle<'a>(&self, titles: impl Iterator<Item = &'a str> + Clone) -> bool {
+        let Some(wanted) = self.subtitle.as_deref() else { return false };
+        let numbers = || titles.clone().filter_map(|t| split_season(&normalize(t)).1).collect::<Vec<_>>();
+        titles.clone().any(|t| added(&self.base, &normalize(t)) == Some(wanted))
+            && self.named.is_none_or(|s| {
+                let n = numbers();
+                n.is_empty() || n.contains(&s)
+            })
     }
 
     /// How well an anime's titles match, 0 to 1: the best of them ([`candidates`] has the rules).
     fn score(&self, media: &Media) -> f32 {
         let in_season = seasons_of(media.all_titles()).contains(&self.season);
+        let least = if self.by_subtitle(media.all_titles()) { SUBTITLE_SURE } else { 0.0 };
         media
             .all_titles()
             .map(|t| {
@@ -344,7 +407,7 @@ impl Wanted {
                     similarity(&b, &self.base) * if same_season { 1.0 } else { 0.6 }
                 }
             })
-            .fold(0.0f32, f32::max)
+            .fold(least, f32::max)
     }
 }
 
@@ -360,6 +423,7 @@ pub fn names(p: &Parsed, media: &Media) -> bool {
 /// Every list entry scored against the parsed title, best first (only those above 0.3). A
 /// file's title that a list title starts with ("Yakusou" for "Yakusou no Sasayaki 3rd Season")
 /// counts as the same series: the season then decides (sure when the file names the season).
+/// The title and subtitle together are the anime's whole title, whatever the season's number.
 /// Another season of the same title scores 0. Equal scores: the entry being watched first.
 pub fn candidates(p: &Parsed, items: &[ListItem]) -> Vec<Candidate> {
     let wanted = Wanted::of(p);
@@ -421,7 +485,9 @@ pub fn on_list(p: &Parsed, items: &[ListItem], cached: &Cached, rel: &Relations)
     let ties = c.iter().filter(|x| x.score >= best.score).count();
     let mut sure = best.score >= PREFIX_SURE && ties == 1;
     let named = file_season(p).filter(|s| *s > 1);
+    let subtitled = best.score < 1.0 && items.iter().any(|it| it.media.id == best.media_id && by_subtitle(p, it.media.all_titles()));
     let mut why = match (sure, named) {
+        (true, _) if subtitled => format!("the title and \u{201c}{}\u{201d} match your list", p.subtitle.as_deref().unwrap_or_default()),
         (true, Some(s)) if best.score < 1.0 => format!("season {s} of a title in your list that starts with \u{201c}{}\u{201d}", p.title),
         (true, Some(s)) => format!("the title and season {s} match your list"),
         (true, None) => "same title in your list".to_string(),
@@ -457,6 +523,40 @@ pub fn on_list(p: &Parsed, items: &[ListItem], cached: &Cached, rel: &Relations)
     Some(Found::List { media_id: best.media_id, sure, why })
 }
 
+/// Whose answer to keep for the other files of the season, when [`on_list`] knew this one by its
+/// subtitle: the next episode may have a title of its own there, and nothing else that says which
+/// season it is. The user's own pick stays.
+pub fn season_answer(p: &Parsed, found: &Found, cached: &Cached, items: &[ListItem]) -> Option<u32> {
+    let Found::List { media_id, sure: true, .. } = found else { return None };
+    let known = cached.as_ref().is_some_and(|(id, source, _)| source == "user" || (source == FROM_SEASON && id == media_id));
+    let it = items.iter().find(|it| it.media.id == *media_id)?;
+    (!known && file_season(p).is_some_and(|s| s > 1) && by_subtitle(p, it.media.all_titles())).then_some(*media_id)
+}
+
+/// The source of a cached [`season_answer`].
+pub const FROM_SEASON: &str = "season";
+
+fn hit_titles(h: &SearchHit) -> impl Iterator<Item = &str> + Clone {
+    std::iter::once(h.title.as_str()).chain(h.other_titles.iter().map(String::as_str))
+}
+
+/// What to search next when the search for the title answered `hits`: the file's subtitle, for a
+/// season past the first that no hit names. By itself, as AniList finds nothing for a title and a
+/// subtitle that aren't written its way. Only hits that are [`by_subtitle`] count then: an
+/// episode's own title finds anything.
+pub fn second_search<'a>(p: &'a Parsed, hits: &[SearchHit]) -> Option<&'a str> {
+    let wanted = Wanted::of(p);
+    let season = wanted.named.filter(|s| *s > 1 && wanted.subtitle.is_some())?;
+    let named = hits.iter().any(|h| seasons_of(hit_titles(h)).contains(&season) || wanted.by_subtitle(hit_titles(h)));
+    if named { None } else { p.subtitle.as_deref() }
+}
+
+/// The hits of the [`second_search`] that are the file's anime.
+pub fn second_hits(p: &Parsed, hits: Vec<SearchHit>) -> Vec<SearchHit> {
+    let wanted = Wanted::of(p);
+    hits.into_iter().filter(|h| wanted.by_subtitle(hit_titles(h))).collect()
+}
+
 /// Step 4: the search's hits against the list. A hit on the list of another season than the
 /// file's comes last: a hit off the list that names the file's season is the better answer.
 pub fn from_search(p: &Parsed, hits: &[SearchHit], items: &[ListItem]) -> Found {
@@ -464,7 +564,8 @@ pub fn from_search(p: &Parsed, hits: &[SearchHit], items: &[ListItem]) -> Found 
 }
 
 /// As [`from_search`], with the user's pick that [`on_list`] passed over (another season than
-/// the file's): a hit naming the file's season beats it; with none, the pick stands.
+/// the file's): a hit naming the file's season, by its subtitle or its number, beats it; with
+/// none, the pick stands.
 pub fn from_search_picked(p: &Parsed, hits: &[SearchHit], items: &[ListItem], pick: Option<u32>) -> Found {
     let on_list = |h: &SearchHit| items.iter().find(|it| it.media.id == h.id);
     let mut other_season = None;
@@ -477,8 +578,9 @@ pub fn from_search_picked(p: &Parsed, hits: &[SearchHit], items: &[ListItem], pi
         }
     }
     let off: Vec<&SearchHit> = hits.iter().filter(|h| on_list(h).is_none()).collect();
-    let names_season = |h: &&&SearchHit| file_season(p).is_some_and(|s| seasons_of(std::iter::once(h.title.as_str()).chain(h.other_titles.iter().map(String::as_str))).contains(&s));
-    if let Some(h) = off.iter().find(names_season) {
+    let subtitled = off.iter().find(|h| by_subtitle(p, hit_titles(h)));
+    let names_season = |h: &&&SearchHit| file_season(p).is_some_and(|s| seasons_of(hit_titles(h)).contains(&s));
+    if let Some(h) = subtitled.or_else(|| off.iter().find(names_season)) {
         return Found::NotOnList { media_id: h.id, title: h.title.clone() };
     }
     if let Some(id) = pick.filter(|id| items.iter().any(|it| it.media.id == *id)) {

@@ -61,7 +61,7 @@ impl Media {
     }
 
     /// Every title, for the search filter.
-    pub fn all_titles(&self) -> impl Iterator<Item = &str> {
+    pub fn all_titles(&self) -> impl Iterator<Item = &str> + Clone {
         std::iter::once(self.title.as_str())
             .chain(self.title_en.as_deref())
             .chain(self.title_ja.as_deref())

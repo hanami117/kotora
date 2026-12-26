@@ -281,7 +281,13 @@ fn recognise(store: &mut Option<Store>, file: &str, rel: &mut Relations) -> Curr
     // A pick `on_list` passed over (another season than the file's): the search may beat it.
     let pick = cached.as_ref().filter(|(id, src, _)| src == "user" && items.iter().any(|it| it.media.id == *id)).map(|(id, _, _)| *id);
     let mut found = match recognize::on_list(&parsed, &items, &cached, rel) {
-        Some(f) => f,
+        Some(f) => {
+            if let Some(id) = recognize::season_answer(&parsed, &f, &cached, &items) {
+                let title = items.iter().find(|it| it.media.id == id).map(|it| it.media.title.as_str()).unwrap_or_default();
+                let _ = st.set_recognition(crate::account::name(), &key, id, recognize::FROM_SEASON, title, now_unix());
+            }
+            f
+        }
         None => match cached_search(cached.clone(), &items) {
             Some(f) => f,
             None => search(st, &parsed, &items, &key, pick),
@@ -367,21 +373,26 @@ fn not_on_list_details(st: &Store, id: u32) -> Option<kotora_core::service::Deta
     Some(d)
 }
 
-/// A search answer from the cache (30 days: no second call), checked against the list as it is
-/// now. `None`: no search answer, or one that left the list with no title saved (search again).
+/// A search answer from the cache (30 days: no second call), or what another file of the season
+/// was, checked against the list as it is now. `None`: neither, or one that left the list with no
+/// title saved (search again).
 fn cached_search(cached: kotora_core::recognize::Cached, items: &[kotora_core::ListItem]) -> Option<Found> {
-    let (id, _, title) = cached.filter(|(_, src, _)| src == "search")?;
+    let (id, source, title) = cached.filter(|(_, src, _)| src == "search" || src == recognize::FROM_SEASON)?;
     Some(match id {
         0 => Found::Nothing,
-        id if items.iter().any(|it| it.media.id == id) => Found::List { media_id: id, sure: false, why: format!("found by a {} search", crate::account::active().title()) },
+        id if items.iter().any(|it| it.media.id == id) => {
+            let why = if source == "search" { format!("found by a {} search", crate::account::active().title()) } else { "another file of this season was this anime".into() };
+            Found::List { media_id: id, sure: false, why }
+        }
         _ if title.is_empty() => return None,
         id => Found::NotOnList { media_id: id, title },
     })
 }
 
-/// The one search (signed in and online only). The answer is cached either way, except a pick
-/// that still stands: it stays the cached answer. `pick`: the user's pick of another season
-/// (unsure when the search can't run).
+/// The search (signed in and online only): one, or two when the first names no anime of the
+/// file's season and the file has more to go by ([`recognize::second_search`]). The answer is
+/// cached either way, except a pick that still stands: it stays the cached answer. `pick`: the
+/// user's pick of another season (unsure when the search can't run).
 fn search(st: &Store, parsed: &Parsed, items: &[kotora_core::ListItem], key: &str, pick: Option<u32>) -> Found {
     let unsure_pick = || match pick {
         Some(id) => Found::List { media_id: id, sure: false, why: format!("you picked it, but the file says season {}", recognize::file_season(parsed).unwrap_or(1)) },
@@ -391,9 +402,17 @@ fn search(st: &Store, parsed: &Parsed, items: &[kotora_core::ListItem], key: &st
         return unsure_pick();
     }
     let Some(mut svc) = crate::account::open() else { return unsure_pick() };
-    let Ok(hits) = svc.search(&parsed.title) else { return unsure_pick() };
+    let Ok(mut hits) = svc.search(&parsed.title) else { return unsure_pick() };
+    let mut complete = true;
+    if let Some(q) = recognize::second_search(parsed, &hits) {
+        match svc.search(q) {
+            Ok(more) => hits.extend(recognize::second_hits(parsed, more)),
+            Err(_) => complete = false,
+        }
+    }
     let found = recognize::from_search_picked(parsed, &hits, items, pick);
-    if matches!(found, Found::List { media_id, sure: true, .. } if Some(media_id) == pick) {
+    // An answer the second search might have bettered is not kept: the next look asks again.
+    if !complete || matches!(found, Found::List { media_id, sure: true, .. } if Some(media_id) == pick) {
         return found;
     }
     // The title is kept for a hit on the list too: it may leave the list.
@@ -436,6 +455,10 @@ mod tests {
         assert_eq!(cached_search(row(7, ""), &[]), None, "search again");
         assert_eq!(cached_search(row(0, ""), &[]), Some(Found::Nothing));
         assert_eq!(cached_search(Some((7, "user".into(), String::new())), &[]), None);
+        // What another file of the season was: the same, and it says so.
+        let season = Some((7, recognize::FROM_SEASON.to_string(), "Lanterns of Kirigaoka".to_string()));
+        assert_eq!(cached_search(season.clone(), std::slice::from_ref(&it)), Some(Found::List { media_id: 7, sure: false, why: "another file of this season was this anime".into() }));
+        assert!(matches!(cached_search(season, &[]), Some(Found::NotOnList { media_id: 7, .. })));
     }
 
     /// Asked about only when the file is named after the match; a rule that moved it on goes by
