@@ -8,9 +8,14 @@
 //! a sure match is queued at once and the banner offers Undo; an unsure one still asks, and so
 //! does one that would skip an episode or that hasn't aired yet by the estimate
 //! ([`State::offer_note`]).
+//!
+//! An anime that isn't on the list has nothing to update: the banner and the notification ask to
+//! add it instead ("Add as Completed?", [`State::add_offer`]). That is always asked, and the
+//! question stays when the player closes, until it is answered or another file plays.
 
 use kotora_core::recognize::{Found, Parsed};
-use kotora_core::{Change, Status};
+use kotora_core::service::ServiceId;
+use kotora_core::{Change, Media, Status};
 use kotora_detect::{PlayState, SourceStatus, Switch, Track};
 
 use crate::model::{Entry, Page, State};
@@ -49,6 +54,8 @@ pub struct Now {
     pub alt_titles: AltTitles,
     /// Why a match that isn't on the list is another anime than the file's (anime-relations).
     pub relation: Option<Relation>,
+    /// What adding a match that isn't on the list needs.
+    pub off_list: OffList,
     /// "Not now".
     pub dismissed: bool,
     /// The banner acted already (notified, or recorded automatically).
@@ -65,7 +72,8 @@ pub struct Now {
     /// The "Episode detected" notification went out for this file.
     pub announced: bool,
     /// The player is gone (closed, or it stopped the file); the card stays only for the Undo
-    /// of an episode recorded just before. It must not read as "Paused".
+    /// of an episode recorded just before, or for "Add to your list?". It must not read as
+    /// "Paused".
     pub gone: bool,
 }
 
@@ -96,6 +104,30 @@ pub struct Recorded {
     /// The episodes it jumped past (`recognize::skipped`), for the banner: said for an automatic
     /// record and for an Update by hand. `None` for a rewatch or an add.
     pub skipped: Option<(u32, u32)>,
+    /// The anime wasn't on the list: this added it, and Undo takes it off again.
+    pub added: bool,
+}
+
+/// What adding the playing anime does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AddOffer {
+    pub id: u32,
+    pub title: String,
+    pub status: Status,
+    /// The episode it records in the same change.
+    pub episode: Option<u32>,
+    /// How many episodes there are, when known.
+    pub total: Option<u32>,
+}
+
+impl AddOffer {
+    /// "Add as Completed", "Add as Watching at episode 4".
+    pub fn label(&self) -> String {
+        match self.episode {
+            Some(ep) if self.status != Status::Completed => format!("Add as {} at episode {ep}", self.status.label()),
+            _ => format!("Add as {}", self.status.label()),
+        }
+    }
 }
 
 /// What the detection glue sends with each report of the followed player.
@@ -111,6 +143,19 @@ pub struct Seen {
     pub alt_titles: AltTitles,
     /// anime-relations moved the file to an anime that isn't on the list: why.
     pub relation: Option<Relation>,
+    pub off_list: OffList,
+}
+
+/// What recognition knows of an anime that isn't on the list, for adding it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OffList {
+    /// From its details; `None` when they couldn't be read.
+    pub media: Option<Box<Media>>,
+    /// The file is named after it (`recognize::names`), so Kotora may ask to add it. Else it is
+    /// only the nearest anime the search had, and the Now Playing page shows it without asking.
+    pub named: bool,
+    /// Whose id it is: after a switch of service it means another anime.
+    pub service: ServiceId,
 }
 
 /// An anime's English and Japanese titles, when MyAnimeList has them.
@@ -269,6 +314,7 @@ impl Now {
             cover_url: seen.cover_url,
             alt_titles: seen.alt_titles,
             relation: seen.relation,
+            off_list: seen.off_list,
             dismissed: false,
             acted: false,
             recorded: None,
@@ -434,22 +480,55 @@ impl State {
         Some((i, ep))
     }
 
+    /// What adding the playing anime does (the "Not on your list" card's button): Completed at
+    /// its last episode, else Watching at the playing one. A film is completed only once it counts
+    /// as watched; before that it is added as Watching, and the offer follows as usual.
+    pub fn add_choice(&self) -> Option<AddOffer> {
+        let n = self.now.as_ref()?;
+        let Found::NotOnList { media_id, .. } = n.found else { return None };
+        let total = n.off_list.media.as_ref().and_then(|m| m.episodes).filter(|t| *t > 0);
+        let ep = n.episode().filter(|ep| *ep > 0);
+        let (status, episode) = match (ep, total) {
+            (None | Some(1), Some(1)) if n.reached => (Status::Completed, Some(1)),
+            (None | Some(1), Some(1)) => (Status::Watching, None),
+            (Some(ep), Some(t)) if ep == t => (Status::Completed, Some(ep)),
+            _ => (Status::Watching, ep),
+        };
+        Some(AddOffer { id: media_id, title: self.not_on_list_title(n)?, status, episode, total })
+    }
+
+    /// "Add to your list?": what plays counts as watched, but there is no entry to update. Only
+    /// for a file named after the anime ([`OffList::named`]) with an episode to record, and never
+    /// past the count. Asked even with "Update automatically" on.
+    pub fn add_offer(&self) -> Option<AddOffer> {
+        let n = self.now.as_ref()?;
+        if !n.reached || n.recognizing || n.recorded.is_some() || !n.off_list.named || n.off_list.service != self.service || !self.has_list() {
+            return None;
+        }
+        let a = self.add_choice()?;
+        let ep = a.episode?;
+        let on_list = self.entries.iter().any(|e| e.id == a.id);
+        (!on_list && a.total.is_none_or(|t| ep <= t)).then_some(a)
+    }
+
     /// The banner shows: an episode recorded from here (with Undo), or an offer once the file
-    /// counts as watched (an episode, or a rewatch).
+    /// counts as watched (an episode, a rewatch, or an anime to add).
     pub fn banner(&self) -> bool {
         let Some(now) = &self.now else { return false };
         if now.dismissed || !self.has_list() {
             return false;
         }
-        now.recorded.is_some() || (now.reached && (self.offer().is_some() || self.rewatch_offer().is_some()))
+        now.recorded.is_some() || (now.reached && (self.offer().is_some() || self.rewatch_offer().is_some() || self.add_offer().is_some()))
     }
 
     /// A report about the followed player. Keeps the banner's state while the file stays.
     pub fn now_seen(&mut self, seen: Option<Seen>) -> bool {
         let Some(seen) = seen else {
             let changed = self.now.is_some();
-            // A recorded episode keeps its Undo banner until dismissed.
-            if self.now.as_ref().is_some_and(|n| n.recorded.is_some() && !n.dismissed) {
+            // A recorded episode keeps its Undo banner until dismissed, and so does the question
+            // to add what was watched: a film ends, and the player closes, before it is answered.
+            let asks = self.add_offer().is_some();
+            if self.now.as_ref().is_some_and(|n| (n.recorded.is_some() || asks) && !n.dismissed) {
                 if let Some(n) = &mut self.now {
                     n.playing = false;
                     n.gone = true;
@@ -483,15 +562,36 @@ impl State {
 
     /// The list gained or lost entries (`before`: [`State::entry_ids`] then) while a file plays:
     /// the file is recognised again. A list match that left the list is no answer meanwhile
-    /// (never "In your list" without its entry).
+    /// (never "In your list" without its entry). An anime that wasn't on the list and now is (added
+    /// from its details page, say) needs no "Add to your list?" any more.
     pub(crate) fn list_changed_under_now(&mut self, before: &[u32]) {
-        if self.now.is_none() || self.entry_ids() == before {
+        let Some(n) = &self.now else { return };
+        let entry = |id: u32| self.entries.iter().find(|e| e.id == id);
+        let left = n.media_id().is_some_and(|id| entry(id).is_none());
+        let joined = match n.found {
+            Found::NotOnList { media_id, .. } => entry(media_id),
+            _ => None,
+        };
+        if self.entry_ids() == before && !left && joined.is_none() {
             return;
         }
-        let gone = self.now.as_ref().and_then(Now::media_id).is_some_and(|id| !self.entries.iter().any(|e| e.id == id));
-        if let Some(n) = self.now.as_mut().filter(|_| gone) {
-            n.found = Found::Nothing;
-            n.recognizing = true;
+        // Added with this episode: watched now, so not "watching it again".
+        let counted = joined.is_some_and(|e| e.progress >= n.episode().unwrap_or(1));
+        let joined = joined.is_some();
+        if joined {
+            self.withdraw_note();
+        }
+        if let Some(n) = &mut self.now {
+            if n.gone && (left || joined) && n.recorded.is_none() {
+                // The player is closed: nothing left to say about its file.
+                self.now = None;
+                return;
+            }
+            n.counted |= counted;
+            if left {
+                n.found = Found::Nothing;
+                n.recognizing = true;
+            }
         }
         crate::detect::list_changed(self);
     }
@@ -553,6 +653,12 @@ impl State {
                     n.acted = true;
                 }
                 self.notify(Kind::Rewatch, format!("Watching {title} again?"), format!("Start a rewatch at episode {ep}."));
+            } else if let Some(a) = self.add_offer() {
+                // Not on the list: always ask too.
+                if let Some(n) = &mut self.now {
+                    n.acted = true;
+                }
+                self.notify_add(&a);
             }
             return;
         };
@@ -595,8 +701,13 @@ impl State {
 
     /// Update (the banner, `kot confirm`): the offered episode goes to the queue.
     pub fn record(&mut self, auto: bool) -> Result<(String, u32), String> {
-        if self.offer().is_none() && !auto && self.rewatch_offer().is_some() {
-            return self.start_rewatch_playing();
+        if self.offer().is_none() && !auto {
+            if self.rewatch_offer().is_some() {
+                return self.start_rewatch_playing();
+            }
+            if let Some(a) = self.add_offer() {
+                return self.add_as(a);
+            }
         }
         let (i, ep) = self.offer().ok_or("Nothing to update: no recognised new episode is playing.")?;
         let e = &self.entries[i];
@@ -609,7 +720,7 @@ impl State {
         self.edit_playing(id, Change { progress: Some(ep), status, ..Default::default() })?;
         let completed = old_status != Status::Completed && self.entries.iter().any(|e| e.id == id && e.status == Status::Completed);
         if let Some(n) = &mut self.now {
-            n.recorded = Some(Recorded { id, episode: ep, old_progress, old_status, completed, auto, old_rewatching, old_times, rewatch: false, skipped: kotora_core::recognize::skipped(old_progress, ep) });
+            n.recorded = Some(Recorded { id, episode: ep, old_progress, old_status, completed, auto, old_rewatching, old_times, rewatch: false, skipped: kotora_core::recognize::skipped(old_progress, ep), added: false });
             n.acted = true;
             n.picking = false;
         }
@@ -628,7 +739,7 @@ impl State {
         let change = start.merge(Change { progress: Some(ep), ..Default::default() }.completes(&cur, e.episodes));
         self.edit_playing(id, change)?;
         if let Some(n) = &mut self.now {
-            n.recorded = Some(Recorded { id, episode: ep, old_progress, old_status, completed: false, auto: false, old_rewatching: false, old_times, rewatch: true, skipped: None });
+            n.recorded = Some(Recorded { id, episode: ep, old_progress, old_status, completed: false, auto: false, old_rewatching: false, old_times, rewatch: true, skipped: None, added: false });
             n.acted = true;
             n.picking = false;
         }
@@ -651,6 +762,23 @@ impl State {
             n.recorded = None;
             n.dismissed = true;
         }
+        if r.added {
+            // It wasn't on the list before: it leaves it again. The banner's Undo was the answer,
+            // so the toast has none.
+            if self.remove_entry(r.id).is_ok()
+                && let Some(t) = &mut self.toast
+            {
+                t.undo = None;
+            }
+            self.close_answered();
+        }
+    }
+
+    /// The player is closed and its question is answered: nothing left to show.
+    fn close_answered(&mut self) {
+        if self.now.as_ref().is_some_and(|n| n.gone && n.recorded.is_none()) {
+            self.now = None;
+        }
     }
 
     /// Not now (the banner, `kot dismiss`).
@@ -663,6 +791,7 @@ impl State {
             _ => return false,
         }
         self.withdraw_note();
+        self.close_answered();
         true
     }
 
@@ -676,6 +805,10 @@ impl State {
 
     /// The user's pick: remembered for this title (and season), and the match is sure.
     pub fn pick_anime(&mut self, media_id: u32) {
+        // A question about another anime goes.
+        if self.now.as_ref().is_some_and(|n| !matches!(n.found, Found::List { media_id: id, .. } | Found::NotOnList { media_id: id, .. } if id == media_id)) {
+            self.withdraw_note();
+        }
         let Some(n) = &mut self.now else { return };
         n.found = Found::List { media_id, sure: true, why: "you picked it".into() };
         n.picking = false;
@@ -691,6 +824,7 @@ impl State {
 
     /// "Not an anime": this title is ignored from now on.
     pub fn ignore_file(&mut self) {
+        self.withdraw_note();
         let Some(n) = &mut self.now else { return };
         n.found = Found::Ignored;
         n.picking = false;
@@ -699,6 +833,7 @@ impl State {
         if let Some(key) = key {
             crate::detect::correct(self, key, None);
         }
+        self.close_answered();
     }
 
     /// The sources' states (Settings, the Now Playing page).
@@ -769,6 +904,7 @@ impl State {
             via: n.via.into(),
             file: n.file.clone(),
             playing: n.playing,
+            closed: n.gone,
             percent: n.fraction().map(|f| (f * 100.0).round() as u8),
             title,
             episode: n.episode(),
@@ -776,6 +912,7 @@ impl State {
             matched,
             offer: if n.recorded.is_some() { None } else { self.offer().map(|(_, ep)| ep) },
             note: if n.recorded.is_some() { None } else { self.offer_note().map(|t| format!("{t}: Kotora asks before it records.")) },
+            add: self.add_offer().map(|a| a.label()),
             reached: n.reached,
             recorded: n.recorded.map(|r| r.episode),
             dismissed: n.dismissed,
@@ -994,6 +1131,7 @@ mod tests {
             cover_url: None,
             alt_titles: Default::default(),
             relation: None,
+            off_list: Default::default(),
         }
     }
 
@@ -1395,6 +1533,154 @@ mod tests {
         s.add_playing();
         assert_eq!(s.entries.iter().find(|e| e.id == 9001).unwrap().progress, 0);
         assert!(s.now.as_ref().unwrap().recorded.is_none());
+    }
+
+    /// A file of an anime that isn't on the list, as recognition reports it with its details.
+    fn off_list(file: &str, episodes: Option<u32>, reached: bool) -> Seen {
+        let mut v = seen(file, None, true, reached);
+        let title = v.parsed.as_ref().unwrap().title.clone();
+        let media = Media { id: 9001, title: title.clone(), episodes, format: "movie".into(), ..Default::default() };
+        v.found = Found::NotOnList { media_id: 9001, title };
+        v.off_list = OffList { media: Some(Box::new(media)), named: true, service: ServiceId::Mal };
+        v
+    }
+
+    const FILM: &str = "[ABC]_Velvet_Comet_(Dual_Audio)_[BDRip_1080p_x265_10bit]_[4C3A49B7].mkv";
+
+    fn added(s: &State) -> Option<(Status, u32)> {
+        s.entries.iter().find(|e| e.id == 9001).map(|e| (e.status, e.progress))
+    }
+
+    /// A film that isn't on the list, watched to the end: asked, also with "Update automatically"
+    /// on, and the question outlives the player.
+    #[test]
+    fn a_film_off_the_list_is_asked_about_and_waits_for_the_answer() {
+        let mut s = fresh();
+        s.prefs.auto = true;
+        s.now_seen(Some(off_list(FILM, Some(1), false)));
+        assert!(!s.banner() && s.add_offer().is_none(), "not before the threshold");
+        assert_eq!(s.add_choice().unwrap().label(), "Add as Watching", "the card: not completed after five minutes");
+        assert!(s.now_reached("mpv:/tmp/mpv.sock", &format!("/v/{FILM}")));
+        assert!(s.banner());
+        assert_eq!(s.add_offer().unwrap().label(), "Add as Completed");
+        assert_eq!(added(&s), None, "asking changes nothing");
+        // The film ends and the player closes.
+        assert!(s.now_seen(None));
+        assert!(s.banner() && s.now.as_ref().unwrap().gone);
+        assert_eq!(s.ctl_now().map(|n| (n.closed, n.add)), Some((true, Some("Add as Completed".into()))));
+        assert_eq!(s.confirm_offer().unwrap(), ("Velvet Comet".to_string(), 1));
+        assert_eq!(added(&s), Some((Status::Completed, 1)));
+        let n = s.now.as_ref().unwrap();
+        assert!(n.recorded.is_some_and(|r| r.added && r.completed && !r.auto));
+        assert!(s.banner() && s.rewatch_offer().is_none() && s.add_offer().is_none(), "Undo, and not \"Watching it again?\"");
+    }
+
+    /// Undo of an add: the anime leaves the list again, and it isn't asked about twice.
+    #[test]
+    fn undo_of_an_add_takes_it_off_the_list() {
+        let mut s = fresh();
+        s.now_seen(Some(off_list(FILM, Some(1), true)));
+        s.confirm_offer().unwrap();
+        s.undo_record();
+        assert_eq!(added(&s), None);
+        assert!(!s.banner());
+        assert!(s.toast.as_ref().is_some_and(|t| t.undo.is_none()), "said, with nothing to undo");
+        s.now_seen(Some(off_list(FILM, Some(1), true)));
+        assert!(!s.banner(), "the same file");
+        // With the player closed nothing is left to show.
+        let mut s = fresh();
+        s.now_seen(Some(off_list(FILM, Some(1), true)));
+        s.now_seen(None);
+        s.confirm_offer().unwrap();
+        s.undo_record();
+        assert!(added(&s).is_none() && s.now.is_none());
+    }
+
+    #[test]
+    fn an_episode_off_the_list_is_added_where_it_is() {
+        let ask = |file: &str, episodes| {
+            let mut s = fresh();
+            s.now_seen(Some(off_list(file, episodes, true)));
+            s.add_offer().map(|a| (a.label(), a.episode))
+        };
+        assert_eq!(ask("Velvet Comet - 04.mkv", Some(12)), Some(("Add as Watching at episode 4".into(), Some(4))));
+        assert_eq!(ask("Velvet Comet - 04.mkv", None), Some(("Add as Watching at episode 4".into(), Some(4))), "count unknown");
+        assert_eq!(ask("Velvet Comet - 12.mkv", Some(12)), Some(("Add as Completed".into(), Some(12))), "the last one");
+        // Nothing to record, or another season's numbering: the page's card only.
+        assert_eq!(ask("Velvet Comet.mkv", Some(12)), None);
+        assert_eq!(ask("Velvet Comet - 30.mkv", Some(12)), None);
+        let mut s = fresh();
+        s.now_seen(Some(off_list("Velvet Comet - 12.mkv", Some(12), true)));
+        s.confirm_offer().unwrap();
+        assert_eq!(added(&s), Some((Status::Completed, 12)));
+    }
+
+    /// The nearest anime a search had for some other video is shown, never asked about.
+    #[test]
+    fn a_far_match_is_not_asked_about() {
+        let mut s = fresh();
+        let mut v = off_list(FILM, Some(1), true);
+        v.off_list.named = false;
+        s.now_seen(Some(v));
+        assert!(!s.banner() && s.add_choice().is_some());
+        assert!(s.confirm_offer().is_err(), "kot confirm doesn't add it either");
+        assert!(s.now_seen(None) && s.now.is_none(), "and it doesn't stay");
+        // An id of the other service means another anime.
+        let mut v = off_list(FILM, Some(1), true);
+        v.off_list.service = ServiceId::AniList;
+        s.now_seen(Some(v));
+        assert!(!s.banner());
+    }
+
+    #[test]
+    fn a_closed_question_goes_when_answered() {
+        let asked = || {
+            let mut s = fresh();
+            s.now_seen(Some(off_list(FILM, Some(1), true)));
+            s.now_seen(None);
+            assert!(s.banner());
+            s
+        };
+        let mut s = asked();
+        assert!(s.dismiss_now() && s.now.is_none(), "Not now");
+        let mut s = asked();
+        s.ignore_file();
+        assert!(s.now.is_none(), "Not an anime");
+        // The player closes after Not now.
+        let mut s = fresh();
+        s.now_seen(Some(off_list(FILM, Some(1), true)));
+        s.dismiss_now();
+        assert!(s.now.is_some(), "still playing");
+        s.now_seen(None);
+        assert!(s.now.is_none());
+        // Added from its details page (or on the website) instead.
+        let mut s = asked();
+        let before = s.entry_ids();
+        s.add_media(Media { id: 9001, title: "Velvet Comet".into(), episodes: Some(1), ..Default::default() }, Status::Completed).unwrap();
+        assert!(!s.banner());
+        s.list_changed_under_now(&before);
+        assert!(s.now.is_none());
+        // Signed out, or the other service.
+        let mut s = asked();
+        s.forget_account();
+        assert!(s.now.is_none());
+        // Another file plays: it is about that one now.
+        let mut s = asked();
+        s.now_seen(Some(seen("Lanterns of Kirigaoka - 06.mkv", Some(0), true, false)));
+        assert!(!s.banner() && !s.now.as_ref().unwrap().gone);
+    }
+
+    /// Added from its details page while it plays: no "Watching it again?" for this very play.
+    #[test]
+    fn an_add_made_elsewhere_while_it_plays_counts_it() {
+        let mut s = fresh();
+        s.now_seen(Some(off_list(FILM, Some(1), true)));
+        s.add_media(Media { id: 9001, title: "Velvet Comet".into(), episodes: Some(1), ..Default::default() }, Status::Completed).unwrap();
+        let ids = s.entry_ids();
+        s.list_changed_under_now(&ids);
+        // Recognised again: on the list now.
+        s.now_seen(Some(seen(FILM, Some(9001), true, true)));
+        assert!(!s.banner() && s.rewatch_offer().is_none());
     }
 
     #[test]

@@ -440,6 +440,9 @@ pub struct NowInfo {
     /// The file's name.
     pub file: String,
     pub playing: bool,
+    /// The player is closed: only its question or its recorded episode is left.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub closed: bool,
     /// 0–100, by position.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub percent: Option<u8>,
@@ -460,6 +463,9 @@ pub struct NowInfo {
     /// hasn't aired yet (expected …)".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// Not on the list and watched: what `kot confirm` does then ("Add as Completed").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub add: Option<String>,
     /// The episode counts as watched (the banner shows).
     pub reached: bool,
     /// The episode recorded from here.

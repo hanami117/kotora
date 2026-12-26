@@ -30,7 +30,8 @@ Website: <https://kotora.moe> · Support: <https://ko-fi.com/hanami117>
   days list every episode of each day at its exact time, from AniList's public airing schedule, and go back
   up to four weeks to see what aired and what you haven't watched yet.
 - Recognises the episode in your player and offers to record it ("Update to episode 6"). Updating
-  automatically is a switch, and it is off by default.
+  automatically is a switch, and it is off by default. An anime that isn't on your list is never added by
+  itself: once you watched it, Kotora asks ("Add as Completed" for a film, "Add as Watching at episode 4").
 - Edit progress, score and status. Changes go to a visible sync queue, so they work offline and conflicts
   are shown, not hidden.
 - Search your list and MyAnimeList or AniList, add an anime in one click, open a details page.
@@ -224,7 +225,7 @@ kot fill-volumes [--yes]   volumes read from chapters read (MangaDex), after a p
 kot airing | schedule   your anime airing in the next 7 days
 kot publishing | chapters   your Reading manga's latest chapters (MangaUpdates)
 kot now                what plays, and the episode Kotora offers
-kot confirm            record the offered episode
+kot confirm            record the offered episode, or add what you watched to your list
 kot dismiss            not now
 kot queue              changes waiting to sync
 kot stats [--manga]    your statistics (totals, this week/month/year, streak, genres)

@@ -996,6 +996,30 @@ pub const SCENES: &[Scene] = &[
         s.add_playing();
         s.go(Page::NowPlaying);
     }),
+    // A film that isn't on the list, watched: the banner asks to add it as Completed.
+    ("now-playing-add-film", |s| {
+        off_list(s, "[Hoshi] Velvet Orchard (2003) [BDRip 1080p].mkv", "Velvet Orchard", 1);
+        reached(s);
+    }),
+    // The same once the player closed, with the page's card.
+    ("now-playing-add-film-closed", |s| {
+        off_list(s, "[Hoshi] Velvet Orchard (2003) [BDRip 1080p].mkv", "Velvet Orchard", 1);
+        reached(s);
+        s.now_seen(None);
+        s.go(Page::NowPlaying);
+    }),
+    // "Add as Completed" pressed: Undo in the banner.
+    ("now-playing-add-film-added", |s| {
+        off_list(s, "[Hoshi] Velvet Orchard (2003) [BDRip 1080p].mkv", "Velvet Orchard", 1);
+        reached(s);
+        let _ = s.confirm_offer();
+    }),
+    // An episode of a show that isn't on the list: added as Watching at it.
+    ("now-playing-add-episode", |s| {
+        off_list(s, "[Hoshi] Velvet Orchard Chronicle - 02 (1080p).mkv", "Velvet Orchard Chronicle", 12);
+        reached(s);
+        s.go(Page::NowPlaying);
+    }),
     // anime-relations moved episode 15 of a season to its second part, which isn't on the list.
     ("now-playing-relation-not-on-list", |s| {
         playing_file(s, "[Hoshi] Velvet Orchard Chronicle S2 - 15 (1080p).mkv");
@@ -2475,6 +2499,16 @@ fn unsure(s: &mut State) {
 }
 
 /// The fake player shows another file.
+/// `file` plays, an anime of `episodes` episodes found by its title but not on the list.
+fn off_list(s: &mut State, file: &str, title: &str, episodes: u32) {
+    playing_file(s, file);
+    if let Some(n) = &mut s.now {
+        n.found = Found::NotOnList { media_id: 9001, title: title.into() };
+        let media = kotora_core::Media { id: 9001, title: title.into(), episodes: Some(episodes), ..Default::default() };
+        n.off_list = crate::now::OffList { media: Some(Box::new(media)), named: true, service: s.service };
+    }
+}
+
 fn playing_file(s: &mut State, file: &str) {
     if let Some(n) = &mut s.now {
         n.file = file.into();
@@ -3474,6 +3508,18 @@ mod tests {
         }
         let rt = render("now-playing-not-on-list-added", (1280.0, 800.0));
         assert!(rt.find("banner/undo").is_some() && rt.find("np-not-on-list").is_none());
+        // Watched and not on the list: asked on every page, in a narrow window too.
+        for name in ["now-playing-add-film", "now-playing-add-film-closed", "now-playing-add-episode"] {
+            for size in [(1280.0, 800.0), (960.0, 600.0)] {
+                let rt = render(name, size);
+                for key in ["banner", "banner/add", "banner/not-now", "banner/wrong"] {
+                    assert!(rt.find(key).is_some(), "{name} at {size:?}: {key}");
+                }
+                assert!(rt.find("banner/update").is_none(), "{name}");
+            }
+        }
+        let rt = render("now-playing-add-film-added", (1280.0, 800.0));
+        assert!(rt.find("banner/undo").is_some() && rt.find("banner/add").is_none());
         for name in ["list-plus-one-not-aired", "list-editor-not-aired"] {
             let rt = render(name, (1280.0, 800.0));
             assert!(rt.find("ask/anyway").is_some() && rt.find("ask/cancel").is_some(), "{name}");

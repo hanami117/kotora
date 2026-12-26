@@ -161,7 +161,7 @@ fn answer(handle: &Handle, req: Request) -> Reply {
         })),
         Request::Confirm => reply(on_ui(handle, true, |s| {
             // Nothing to record for what plays, but a chapter read waits: mark it.
-            let anime = s.offer().is_some() || s.rewatch_offer().is_some();
+            let anime = s.offer().is_some() || s.rewatch_offer().is_some() || s.add_offer().is_some();
             if !anime && s.reading_offer().is_some() {
                 let (title, _) = s.confirm_reading()?;
                 let i = s.manga.entries.iter().position(|e| e.title == title).ok_or("That manga is not on your list.")?;

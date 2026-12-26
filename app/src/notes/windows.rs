@@ -270,7 +270,7 @@ mod tests {
     #[test]
     fn windows_accepts_every_toast() {
         let on_action: OnAction = Arc::new(|_, _| {});
-        for kind in [Kind::Detected, Kind::Offer, Kind::Rewatch, Kind::Recorded, Kind::Started, Kind::Aired, Kind::AiredPlay] {
+        for kind in [Kind::Detected, Kind::Offer, Kind::Rewatch, Kind::Add, Kind::Recorded, Kind::Started, Kind::Aired, Kind::AiredPlay] {
             let n = Note { summary: "<Kaze> & \"Mori\" \u{b7} Ep 6".into(), ..note(kind) };
             let t = toast(&n, &on_action).unwrap_or_else(|e| panic!("{kind:?}: {e}"));
             assert_eq!(t.Tag().unwrap().to_string(), "7-ep6");

@@ -31,7 +31,7 @@ use anitomy_ng::{ElementKind, Options};
 use relations::Relations;
 
 use crate::service::SearchHit;
-use crate::ListItem;
+use crate::{ListItem, Media};
 
 /// What the file name says.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -299,44 +299,74 @@ const PREFIX_MIN: usize = 4;
 /// A prefix match in the file's season: sure when alone, below a whole title's 1.0.
 const PREFIX_SURE: f32 = 0.99;
 
+/// A prefix match when the file names no season.
+const PREFIX_ASK: f32 = 0.9;
+
+/// The file's title and season, ready to score anime against.
+struct Wanted {
+    base: String,
+    prefix: String,
+    /// The season the file names.
+    named: Option<u32>,
+    season: u32,
+}
+
+impl Wanted {
+    fn of(p: &Parsed) -> Wanted {
+        let (base, _) = split_season(&normalize(&p.title));
+        let named = file_season(p);
+        Wanted { prefix: format!("{base} "), base, named, season: named.unwrap_or(1) }
+    }
+
+    /// How well an anime's titles match, 0 to 1: the best of them ([`candidates`] has the rules).
+    fn score(&self, media: &Media) -> f32 {
+        let in_season = seasons_of(media.all_titles()).contains(&self.season);
+        media
+            .all_titles()
+            .map(|t| {
+                let (b, s) = split_season(&normalize(t));
+                let same_season = s.unwrap_or(1) == self.season;
+                if b == self.base {
+                    if same_season { 1.0 } else { 0.0 }
+                } else if self.base.chars().count() >= PREFIX_MIN && b.starts_with(&self.prefix) {
+                    // The series by its start; its season from any of its titles.
+                    match (in_season, self.named) {
+                        (false, _) => 0.0,
+                        (true, Some(_)) => PREFIX_SURE,
+                        (true, None) => PREFIX_ASK,
+                    }
+                } else {
+                    // "Lanterns of Kirigaoka Season 2" as one title still counts.
+                    let whole = normalize(t);
+                    if self.season > 1 && whole == format!("{} {}", self.base, self.season) {
+                        return PREFIX_ASK;
+                    }
+                    similarity(&b, &self.base) * if same_season { 1.0 } else { 0.6 }
+                }
+            })
+            .fold(0.0f32, f32::max)
+    }
+}
+
+/// Whether the file reads as `media`, an anime a search answered with that isn't on the list:
+/// only then does Kotora ask to add it. A search has a nearest anime for any file name
+/// ("downloads" finds "Downloader"), so the title must be the file's own; a file with an episode
+/// number may also name the series by its start ("Yakusou - 05"), or be a letter off.
+pub fn names(p: &Parsed, media: &Media) -> bool {
+    let score = Wanted::of(p).score(media);
+    score >= 1.0 || (p.episode.is_some() && score >= PREFIX_ASK)
+}
+
 /// Every list entry scored against the parsed title, best first (only those above 0.3). A
 /// file's title that a list title starts with ("Yakusou" for "Yakusou no Sasayaki 3rd Season")
 /// counts as the same series: the season then decides (sure when the file names the season).
 /// Another season of the same title scores 0. Equal scores: the entry being watched first.
 pub fn candidates(p: &Parsed, items: &[ListItem]) -> Vec<Candidate> {
-    let (base, _) = split_season(&normalize(&p.title));
-    let named = file_season(p);
-    let season = named.unwrap_or(1);
-    let prefix = format!("{base} ");
+    let wanted = Wanted::of(p);
     let mut out: Vec<(Candidate, bool)> = items
         .iter()
         .map(|it| {
-            let in_season = seasons_of(it.media.all_titles()).contains(&season);
-            let score = it
-                .media
-                .all_titles()
-                .map(|t| {
-                    let (b, s) = split_season(&normalize(t));
-                    let same_season = s.unwrap_or(1) == season;
-                    if b == base {
-                        if same_season { 1.0 } else { 0.0 }
-                    } else if base.chars().count() >= PREFIX_MIN && b.starts_with(&prefix) {
-                        // The series by its start; its season from any of its titles.
-                        match (in_season, named) {
-                            (false, _) => 0.0,
-                            (true, Some(_)) => PREFIX_SURE,
-                            (true, None) => 0.9,
-                        }
-                    } else {
-                        // "Lanterns of Kirigaoka Season 2" as one title still counts.
-                        let whole = normalize(t);
-                        if season > 1 && whole == format!("{base} {season}") {
-                            return 0.9;
-                        }
-                        similarity(&b, &base) * if same_season { 1.0 } else { 0.6 }
-                    }
-                })
-                .fold(0.0f32, f32::max);
+            let score = wanted.score(&it.media);
             let watching = it.rewatching || it.status == crate::Status::Watching;
             (Candidate { media_id: it.media.id, title: it.media.title.clone(), score }, watching)
         })

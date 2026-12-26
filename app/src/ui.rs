@@ -2032,6 +2032,10 @@ pub(crate) fn recorded_line(s: &State, r: &crate::now::Recorded) -> String {
     let finished = r.old_rewatching && s.entries.iter().any(|e| e.id == r.id && !e.rewatching);
     let sent = if s.service == kotora_core::service::ServiceId::AniList { "Sent to AniList" } else { "Sent to MyAnimeList" };
     let waiting = s.entries.iter().find(|e| e.id == r.id).and_then(|e| e.waiting).unwrap_or(sent);
+    if r.added {
+        let at = if r.completed { "Completed".to_string() } else { format!("Watching, episode {}", r.episode) };
+        return format!("{at} \u{b7} {waiting}");
+    }
     let how = match (r.auto, r.completed) {
         _ if r.rewatch => "Rewatch started",
         (true, _) if finished => "Updated automatically \u{b7} Rewatch finished",
@@ -2047,8 +2051,8 @@ pub(crate) fn recorded_line(s: &State, r: &crate::now::Recorded) -> String {
     }
 }
 
-/// The banner on top of every page: the offer (Update / Not now / Wrong anime…), or an episode
-/// recorded from here (Undo).
+/// The banner on top of every page: the offer (Update / Not now / Wrong anime…), the question to
+/// add an anime that isn't on the list, or an episode recorded from here (Undo).
 fn banner(s: &State) -> El {
     let Some(n) = &s.now else { return el() };
     let (_, title) = now_title(s, n);
@@ -2084,7 +2088,7 @@ fn banner(s: &State) -> El {
                     .grow(1.0)
                     .min_w(0.0)
                     .gap(3.0)
-                    .child(line("Recorded ", title, format!(" episode {}", r.episode)))
+                    .child(if r.added { line("Added ", title, " to your list".into()) } else { line("Recorded ", title, format!(" episode {}", r.episode)) })
                     .child(text(how).key("banner/how").font(theme::LABEL).color(PAL.dim).truncate().min_w(0.0)),
             )
             .child(button("banner/undo", "Undo", false, Some(State::undo_record)))
@@ -2114,6 +2118,30 @@ fn banner(s: &State) -> El {
             )
             .child(text("Watching it again?").key("banner/rewatch-ask").font(TextStyle::new(14.0, 600.0)).color(PAL.cream))
             .child(action("banner/rewatch".into(), &format!("Start rewatch at episode {ep}"), true, |s, _| {
+                let _ = s.confirm_offer();
+            }).h(32.0).px(12.0))
+            .child(button("banner/not-now", "Not now", false, Some(|s: &mut State| {
+                s.dismiss_now();
+            })))
+            .child(ghost("banner/wrong", "Wrong anime\u{2026}", State::wrong_anime));
+    }
+    // Not on the list: there is nothing to update, so it asks to add it. The title gets the
+    // line for itself, also in a narrow window: which anime it is, is the question. The button
+    // says the rest.
+    if let Some(a) = s.add_offer() {
+        let small = [pct.as_deref(), Some("Not on your list")].into_iter().flatten().collect::<Vec<_>>().join(" \u{b7} ");
+        // The player may be closed by now.
+        let lead = if n.gone { "Watched " } else { "Watching " };
+        return b
+            .child(
+                col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .gap(3.0)
+                    .child(line(lead, title, String::new()))
+                    .child(text(small).key("banner/not-on-list").font(theme::LABEL).color(PAL.dim).truncate()),
+            )
+            .child(action("banner/add".into(), &a.label(), true, |s, _| {
                 let _ = s.confirm_offer();
             }).h(32.0).px(12.0))
             .child(button("banner/not-now", "Not now", false, Some(|s: &mut State| {
@@ -2451,14 +2479,14 @@ fn now_stub(s: &State, n: &Now) -> Option<crate::details::Stub> {
     }
 }
 
-fn not_on_list_card(id: u32, title: &str, relation: Option<&str>, episode: Option<u32>, svc: &str) -> El {
-    let (say, add) = match episode {
-        Some(ep) => (
-            format!("{svc} knows this as {title}, but it isn't on your list. Add it as Watching and record episode {ep} in one change."),
-            format!("Add as Watching at episode {ep}"),
-        ),
-        None => (format!("{svc} knows this as {title}, but it isn't on your list. Add it, and Kotora offers the episode."), "Add as Watching".to_string()),
+fn not_on_list_card(a: &crate::now::AddOffer, relation: Option<&str>, svc: &str) -> El {
+    let (id, title) = (a.id, a.title.as_str());
+    let then = match a.episode {
+        Some(_) if a.total == Some(1) => format!("Add it as {}.", a.status.label()),
+        Some(ep) => format!("Add it as {} and record episode {ep} in one change.", a.status.label()),
+        None => "Add it, and Kotora offers the episode.".to_string(),
     };
+    let say = format!("{svc} knows this as {title}, but it isn't on your list. {then}");
     let mut c = card("np-not-on-list", "Not on your list").child(
         text(say)
             .font(theme::LABEL)
@@ -2478,7 +2506,7 @@ fn not_on_list_card(id: u32, title: &str, relation: Option<&str>, episode: Optio
             row()
                 .gap(8.0)
                 .mt(12.0)
-                .child(action("np/add".into(), &add, true, |s, _| s.add_playing()))
+                .child(action("np/add".into(), &a.label(), true, |s, _| s.add_playing()))
                 .child(crate::details::details_ghost(crate::details::Stub::bare(id, title))),
         )
 }
@@ -2535,9 +2563,8 @@ fn now_page(s: &State, wide: bool, size: [f32; 2]) -> El {
             side = side.child(picker_card(n));
         } else if matches!(n.found, Found::List { sure: false, .. }) && n.recorded.is_none() {
             side = side.child(unsure_card(s, n));
-        } else if let Found::NotOnList { media_id, .. } = &n.found {
-            let title = s.not_on_list_title(n).unwrap_or_default();
-            side = side.child(not_on_list_card(*media_id, &title, s.relation_text(n).as_deref(), n.episode().filter(|ep| *ep > 0), s.service.title()));
+        } else if let Some(a) = s.add_choice() {
+            side = side.child(not_on_list_card(&a, s.relation_text(n).as_deref(), s.service.title()));
         }
     }
     side = side.child(players_status_card(s));

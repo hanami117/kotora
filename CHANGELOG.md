@@ -4,6 +4,26 @@ All notable changes to Kotora. Versions follow [semantic versioning](https://sem
 
 ## [Unreleased]
 
+### Added
+- **"Add it to your list?" for an anime that isn't on it.** Kotora recognised it, but had nothing to update and
+  said nothing: only the Now Playing page showed a "Not on your list" card, gone once the player closed. Now the
+  banner and a notification ask once it counts as watched: **Add as Completed** for a film or the last episode,
+  **Add as Watching at episode 4** for any other. The question stays after the player closes, until you answer it
+  or another file plays, and `kot now` and `kot confirm` know it too. It always asks, also with "Update
+  automatically" on, and only for a file named after the anime: a search finds something close for any video, and
+  that is still shown on the Now Playing page only. The notification is under Settings → Notifications → Update
+  offered.
+
+### Changed
+- **Undo of an add takes the anime off your list again.** It stayed as Watching at episode 0.
+- Statistics count a film (or a last episode) added as Completed from Now Playing as watched that day.
+
+### Fixed
+- An anime added from its details page while it played kept its "Not on your list" card, and one removed while it
+  played was not looked up again.
+- A notification asking about an anime goes when you pick another one in "Wrong anime…" or say "Not an anime".
+- `kot now` said "Paused" for a player that was closed.
+
 ## [0.6.3] - 2026-12-21
 
 ### Fixed

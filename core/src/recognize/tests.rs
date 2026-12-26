@@ -481,3 +481,39 @@ fn the_chain_is_wanted_only_past_the_count_and_without_a_rule() {
     rule.anilist = true;
     assert_eq!(chain_wanted(&f, Some(22), &items, &rule), None);
 }
+
+// ------------------------------------------------------------------ asking to add an anime
+
+fn found_media(title: &str, en: Option<&str>, synonyms: &[&str]) -> crate::Media {
+    crate::Media { id: 7, title: title.into(), title_en: en.map(Into::into), synonyms: synonyms.iter().map(|s| s.to_string()).collect(), ..Default::default() }
+}
+
+#[test]
+fn a_film_is_asked_about_only_by_its_whole_title() {
+    let film = found_media("Kami Tsuru no Tantei", Some("Paper Crane Detective"), &[]);
+    for file in ["[ABC]_Paper_Crane_Detective_(Dual_Audio)_[BDRip_1080p_x265_10bit]_[4C3A49B7].mkv", "Kami Tsuru no Tantei (2003) [1080p].mkv", "Paper Crane Detective.mp4"] {
+        let p = parse(&format!("/v/{file}")).unwrap();
+        assert_eq!(p.episode, None, "{file}");
+        assert!(names(&p, &film), "{file}: {}", p.title);
+    }
+    // The nearest anime a search has for any other video.
+    assert!(!names(&parse("/v/paper cranes.mp4").unwrap(), &film));
+    assert!(!names(&parse("/v/paper crane detective making of.mp4").unwrap(), &film));
+    assert!(!names(&parse("/v/paper.mp4").unwrap(), &film), "the start of a title alone says little");
+    let near = found_media("Recorder", None, &[]);
+    assert!(similarity("recorders", "recorder") > UNSURE_AT && !names(&parse("/v/recorders.mp4").unwrap(), &near), "close is not enough");
+}
+
+#[test]
+fn an_episode_may_name_the_series_by_its_start() {
+    let show = found_media("Yakusou no Sasayaki", Some("Herbs: Whispers of the Garden"), &["Whispering Herbs"]);
+    for file in ["Yakusou no Sasayaki - 05.mkv", "[Hoshi] Herbs - 05 [1080p].mkv", "Whispering Herbs S01E05.mkv", "Yakusou no Sasayak - 05.mkv"] {
+        assert!(names(&parse(&format!("/v/{file}")).unwrap(), &show), "{file}");
+    }
+    assert!(!names(&parse("/v/Garden Tour - 05.mkv").unwrap(), &show));
+    // Another season than the file's is another anime.
+    assert!(!names(&parse("/v/Yakusou no Sasayaki S03E05.mkv").unwrap(), &show));
+    let third = found_media("Yakusou no Sasayaki 3rd Season", None, &[]);
+    assert!(names(&parse("/v/Yakusou no Sasayaki S03E05.mkv").unwrap(), &third));
+    assert!(!names(&parse("/v/Yakusou no Sasayaki - 05.mkv").unwrap(), &third));
+}

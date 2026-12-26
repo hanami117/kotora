@@ -444,6 +444,32 @@ fn completed_adds_start_at_the_last_episode() {
     assert_eq!(entry(&s, 8).progress, 0);
 }
 
+/// Now Playing's "Add as Completed" and its Undo (the episode taken back, then the entry
+/// removed), whether the add left already or not: off the list, off the service, not logged.
+#[test]
+fn an_add_taken_back_leaves_nothing() {
+    for sent in [false, true] {
+        let (mut s, mut f) = setup();
+        s.add_to_list("mal", &new_media(7, Some(1)), Status::Completed, Some(1), 500).unwrap();
+        let e = entry(&s, 7);
+        assert_eq!((e.status, e.progress), (Status::Completed, 1));
+        assert_eq!(s.activity("mal").unwrap().len(), 1);
+        if sent {
+            step(&mut s, &mut f, 510).unwrap();
+            assert_eq!(f.remote[&7].values.status, Status::Completed);
+        }
+        s.enqueue("mal", 7, Change { status: Some(Status::Watching), progress: Some(0), ..Default::default() }, 520).unwrap();
+        s.remove_from_list("mal", 7, 520).unwrap();
+        assert!(s.load_item("mal", 7).unwrap().is_none());
+        assert!(s.activity("mal").unwrap().is_empty(), "not watched after all");
+        for t in 0..5 {
+            step(&mut s, &mut f, 600 + t * 100).unwrap();
+        }
+        assert!(!f.remote.contains_key(&7), "sent first: {sent}, {:?}", f.calls);
+        assert_eq!(s.open_count("mal").unwrap(), 0, "sent first: {sent}");
+    }
+}
+
 /// Now Playing's "Add as Watching at episode N": one change that adds and records.
 #[test]
 fn an_add_can_start_at_an_episode() {
