@@ -583,7 +583,7 @@ impl Store {
     /// Search and add: puts `media` on the saved list with `status` and queues the add, in one
     /// transaction. Completed starts at the last episode (when the count is known), anything else
     /// at `progress` (Now Playing's "Add as Watching at episode N": add and record in one change)
-    /// or 0. An anime already on the list gets a status (and progress) change instead. Returns the queued
+    /// or 0. A `progress` is an episode just watched, also with Completed: the activity log has it. An anime already on the list gets a status (and progress) change instead. Returns the queued
     /// change's id (`None`: nothing to send). The list is `media.kind`'s; a manga added as
     /// Completed also starts at the last volume (when known).
     pub fn add_to_list(&mut self, service: &str, media: &Media, status: Status, progress: Option<u32>, now: i64) -> Result<Option<i64>> {
@@ -591,7 +591,7 @@ impl Store {
         let sc = Scope::new(service, media.kind);
         let before = entry_values(&tx, sc, media.id)?.map(|(v, _)| v);
         let id = add_tx(&tx, service, media, status, progress, now)?;
-        crate::activity::follow(&tx, sc, media.id, before, now)?;
+        crate::activity::follow_add(&tx, sc, media.id, before, now, progress.is_some())?;
         crate::mirror::follow(&tx, sc, media.id, before, now)?;
         tx.commit()?;
         Ok(id)

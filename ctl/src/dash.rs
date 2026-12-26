@@ -123,7 +123,11 @@ fn now_line(n: &NowInfo, width: usize, color: bool) -> String {
         (None, Some(e)) if n.dismissed => format!(" \u{b7} ep {e} dismissed"),
         (None, Some(e)) if n.reached => format!(" \u{b7} update to ep {e}? kot confirm"),
         (None, Some(e)) => format!(" \u{b7} will offer ep {e}"),
-        (None, None) => String::new(),
+        (None, None) => match &n.add {
+            Some(_) if n.dismissed => " \u{b7} not on your list".into(),
+            Some(add) => format!(" \u{b7} {}? kot confirm", add.replacen("Add", "add", 1)),
+            None => String::new(),
+        },
     };
     let head = format!("{icon} {}", n.player);
     let tail = format!("{ep}{time}{offer}");

@@ -16,6 +16,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
+use kotora_core::Media;
 use kotora_core::config::{self, Config};
 use kotora_core::paths;
 use kotora_core::recognize::chain::{self, Chains as Chain};
@@ -26,7 +27,7 @@ use kotora_core::time::now_unix;
 use kotora_detect::{Detector, Report, Settings, Switch};
 
 use crate::model::{Handle, Msg, State};
-use crate::now::{AltTitles, Prefs, Relation, Seen};
+use crate::now::{AltTitles, OffList, Prefs, Relation, Seen};
 
 
 enum In {
@@ -153,6 +154,7 @@ struct Current {
     file_episode: Option<u32>,
     /// anime-relations moved the file to an anime that isn't on the list: why.
     relation: Option<Relation>,
+    off_list: OffList,
 }
 
 /// The rules: read at the first file (the newer of the downloaded and the built-in copy), and a
@@ -245,7 +247,7 @@ fn run(h: &Handle, rx: &Receiver<In>, tx: &Sender<In>, download: bool) {
 }
 
 fn seen(c: &Current, track: kotora_detect::Track) -> Seen {
-    Seen { track, parsed: c.parsed.clone(), found: c.found.clone(), candidates: c.candidates.clone(), cover_url: c.cover_url.clone(), alt_titles: c.alt_titles.clone(), relation: c.relation.clone() }
+    Seen { track, parsed: c.parsed.clone(), found: c.found.clone(), candidates: c.candidates.clone(), cover_url: c.cover_url.clone(), alt_titles: c.alt_titles.clone(), relation: c.relation.clone(), off_list: c.off_list.clone() }
 }
 
 fn open(store: &mut Option<Store>) -> Option<&mut Store> {
@@ -265,6 +267,7 @@ fn recognise(store: &mut Option<Store>, file: &str, rel: &mut Relations) -> Curr
         cover_url: None,
         alt_titles: AltTitles::default(),
         relation: None,
+        off_list: OffList::default(),
     };
     let Some(mut parsed) = recognize::parse(file) else { return nothing(None) };
     let file_episode = parsed.episode;
@@ -295,11 +298,32 @@ fn recognise(store: &mut Option<Store>, file: &str, rel: &mut Relations) -> Curr
     let before = found.clone();
     let found = recognize::redirect(found, &mut parsed, &items, rel);
     let relation = relation_reason(&before, &found, file_episode, parsed.episode, &items).map(|r| Relation { absolute: parsed.overall.is_some(), ..r });
-    let (cover_url, alt_titles) = match &found {
-        Found::NotOnList { media_id, .. } => not_on_list_details(st, *media_id),
-        _ => (None, AltTitles::default()),
-    };
-    Current { file: file.to_string(), parsed: Some(parsed), found, candidates, cover_url, alt_titles, file_episode, relation }
+    let mut c = Current { file: file.to_string(), parsed: None, found, candidates, cover_url: None, alt_titles: AltTitles::default(), file_episode, relation, off_list: OffList::default() };
+    if let Found::NotOnList { media_id, .. } = c.found {
+        let details = not_on_list_details(st, media_id);
+        c.off_list.named = named(&parsed, &before, |id| match &details {
+            Some(d) if d.id == id => Some(d.media()),
+            _ => st.details(crate::account::name(), id).ok().flatten().map(|(d, _)| d.media()),
+        });
+        c.off_list.service = crate::account::active();
+        if let Some(d) = details {
+            c.off_list.media = Some(Box::new(d.media()));
+            c.cover_url = d.cover_url;
+            c.alt_titles = AltTitles { en: d.title_en, ja: d.title_ja };
+        }
+    }
+    c.parsed = Some(parsed);
+    c
+}
+
+/// Whether the file is named after what recognition found (`before`: before anime-relations moved
+/// it, which it does by the episode, not by the name). `media`: an anime's saved details.
+fn named(parsed: &Parsed, before: &Found, media: impl Fn(u32) -> Option<Media>) -> bool {
+    match before {
+        Found::List { sure, .. } => *sure,
+        Found::NotOnList { media_id, title } => recognize::names(parsed, &media(*media_id).unwrap_or_else(|| Media { id: *media_id, title: title.clone(), ..Default::default() })),
+        Found::Ignored | Found::Nothing => false,
+    }
 }
 
 /// Fetches what the chain of list entry `id` misses (AniList's public data, the app's AniList
@@ -331,19 +355,16 @@ fn relation_reason(before: &Found, after: &Found, file_ep: Option<u32>, ep: Opti
     Some(Relation { file_ep, from_id: from, from_title, ep, absolute: false })
 }
 
-/// The cover and the other titles of an anime that isn't on the list: from its saved details,
-/// else one details fetch (signed in and online), saved like the details page's, so the next
-/// file asks nothing.
-fn not_on_list_details(st: &Store, id: u32) -> (Option<String>, AltTitles) {
-    let d = match st.details(crate::account::name(), id).ok().flatten() {
-        Some((d, _)) => d,
-        None => {
-            let Some(d) = crate::account::open().and_then(|mut m| m.details(id).ok()) else { return (None, AltTitles::default()) };
-            let _ = st.save_details(crate::account::name(), &d, now_unix());
-            d
-        }
-    };
-    (d.cover_url, AltTitles { en: d.title_en, ja: d.title_ja })
+/// The details of an anime that isn't on the list (its cover, other titles and episode count):
+/// the saved ones, else one details fetch (signed in and online), saved like the details page's,
+/// so the next file asks nothing.
+fn not_on_list_details(st: &Store, id: u32) -> Option<kotora_core::service::Details> {
+    if let Some((d, _)) = st.details(crate::account::name(), id).ok().flatten() {
+        return Some(d);
+    }
+    let d = crate::account::open()?.details(id).ok()?;
+    let _ = st.save_details(crate::account::name(), &d, now_unix());
+    Some(d)
 }
 
 /// A search answer from the cache (30 days: no second call), checked against the list as it is
@@ -415,6 +436,21 @@ mod tests {
         assert_eq!(cached_search(row(7, ""), &[]), None, "search again");
         assert_eq!(cached_search(row(0, ""), &[]), Some(Found::Nothing));
         assert_eq!(cached_search(Some((7, "user".into(), String::new())), &[]), None);
+    }
+
+    /// Asked about only when the file is named after the match; a rule that moved it on goes by
+    /// the match before.
+    #[test]
+    fn a_file_is_named_after_its_match_or_not() {
+        let film = recognize::parse("/v/Paper Crane Detective (2003).mkv").unwrap();
+        let hit = |title: &str| Found::NotOnList { media_id: 7, title: title.into() };
+        assert!(named(&film, &hit("Paper Crane Detective"), |_| None), "no details: by the found title");
+        assert!(!named(&film, &hit("Kami Tsuru no Tantei"), |_| None));
+        let details = |id| (id == 7).then(|| Media { id, title: "Kami Tsuru no Tantei".into(), title_en: Some("Paper Crane Detective".into()), ..Default::default() });
+        assert!(named(&film, &hit("Kami Tsuru no Tantei"), details), "by its English title");
+        let on = |sure| Found::List { media_id: 1, sure, why: String::new() };
+        assert!(named(&film, &on(true), |_| None) && !named(&film, &on(false), |_| None));
+        assert!(!named(&film, &Found::Nothing, |_| None));
     }
 
     #[test]

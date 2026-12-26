@@ -1404,6 +1404,12 @@ impl State {
         self.publishing.stop();
         self.publishing = Default::default();
         crate::reading::forget(self);
+        // A closed player's question or Undo is about the list that goes.
+        if self.now.as_ref().is_some_and(|n| n.gone) {
+            self.withdraw_note();
+            self.now = None;
+        }
+        self.notes.adds.clear();
         if self.page == Page::Details {
             self.page = self.lit_page();
         }
@@ -1465,6 +1471,7 @@ pub fn fake_now() -> Now {
         cover_url: None,
         alt_titles: Default::default(),
         relation: None,
+        off_list: Default::default(),
         dismissed: false,
         acted: false,
         recorded: None,

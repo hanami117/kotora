@@ -10,8 +10,9 @@
 //!
 //! The rules:
 //! - Progress or volumes up: one row, `from` to `to`. An add at episode N (Now Playing's "Add
-//!   as Watching at episode N") counts that one episode. An add as Completed, and Plan to watch
-//!   to Completed in one step, are a title watched before, not now: no row.
+//!   as Watching at episode N", or as Completed at the last one) counts that one episode. An add
+//!   as Completed without an episode, and Plan to watch to Completed in one step, are a title
+//!   watched before, not now: no row.
 //! - Progress down (an Undo, a Discard, a correction): the entry's rows of the last two days give
 //!   back what is above the new progress. A rewatch that starts (progress back to 0) gives back
 //!   nothing, and a rewatch stopped before its end (an Undo of its start) logs nothing.
@@ -55,23 +56,29 @@ impl Row {
 /// Called inside every store call that changes a main entry (`queue.rs`), after the change.
 /// `before`: the entry before the call (`None`: it wasn't on the list).
 pub(crate) fn follow(tx: &Connection, sc: Scope, media_id: u32, before: Option<Values>, now: i64) -> Result<()> {
-    follow_with(tx, sc, media_id, before, now, true)
+    follow_with(tx, sc, media_id, before, now, true, false)
+}
+
+/// As [`follow`], for an add. `watched`: the add names the episode just watched, so one as
+/// Completed counts it too (a film added from Now Playing).
+pub(crate) fn follow_add(tx: &Connection, sc: Scope, media_id: u32, before: Option<Values>, now: i64, watched: bool) -> Result<()> {
+    follow_with(tx, sc, media_id, before, now, true, watched)
 }
 
 /// As [`follow`], but only a lowered progress counts (Take theirs: the website's count won; a
 /// higher one there was watched elsewhere, at a time Kotora doesn't know).
 pub(crate) fn follow_down(tx: &Connection, sc: Scope, media_id: u32, before: Option<Values>, now: i64) -> Result<()> {
-    follow_with(tx, sc, media_id, before, now, false)
+    follow_with(tx, sc, media_id, before, now, false, false)
 }
 
-fn follow_with(tx: &Connection, sc: Scope, media_id: u32, before: Option<Values>, now: i64, ups: bool) -> Result<()> {
+fn follow_with(tx: &Connection, sc: Scope, media_id: u32, before: Option<Values>, now: i64, ups: bool, watched: bool) -> Result<()> {
     if crate::mirror::is_mirror(tx, sc.service)? {
         return Ok(());
     }
     let Some((after, _)) = crate::queue::entry_values(tx, sc, media_id)? else { return Ok(()) };
     let (from, vol_from) = match before {
         // Added as Completed: watched before. Added at episode N: that one episode.
-        None if after.status == Status::Completed => return Ok(()),
+        None if after.status == Status::Completed && !watched => return Ok(()),
         None => (after.progress.saturating_sub(1), after.volumes.saturating_sub(1)),
         Some(b) if b.status == Status::PlanToWatch && after.status == Status::Completed => return Ok(()),
         Some(b) => (b.progress, b.volumes),

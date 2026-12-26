@@ -102,6 +102,8 @@ fn the_now_line_shows_player_title_episode_time_and_offer() {
     assert_eq!(lines(&text)[1], "");
     let paused = Dashboard { now: Some(NowInfo { playing: false, reached: false, position: None, duration: None, percent: Some(40), ..n.clone() }), ..fake() };
     assert!(render(&paused, 100, false).starts_with("\u{23f8} mpv \u{b7} Lanterns of Kirigaoka \u{b7} ep 6 \u{b7} 40% \u{b7} will offer ep 6\n"));
+    let add = Dashboard { now: Some(NowInfo { offer: None, add: Some("Add as Watching at episode 6".into()), position: None, duration: None, ..n.clone() }), ..fake() };
+    assert!(render(&add, 120, false).starts_with("\u{25b6} mpv \u{b7} Lanterns of Kirigaoka \u{b7} ep 6 \u{b7} add as Watching at episode 6? kot confirm\n"));
     // A long title is cut to fit.
     let long = Dashboard { now: Some(NowInfo { title: "x".repeat(200), ..n }), ..fake() };
     assert!(width_of(render(&long, 60, false).lines().next().unwrap()) <= 60);

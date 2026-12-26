@@ -310,7 +310,7 @@ const SPECS: &[Spec] = &[
     spec(Row::Folders, Section::Library, "Folders", crate::library::FOLDERS_NOTE, "library folder folders directory files disk drive rescan scan play next episode"),
     spec(Row::OpenWith, Section::Library, "Open with", crate::library::OPEN_WITH_NOTE, "player play mpv iina vlc default automatic open"),
     spec(Row::NotifyDetected, Section::Notifications, "Episode detected", "When a recognised episode starts playing.", "notification notifications alert popup detected"),
-    spec(Row::NotifyOffer, Section::Notifications, "Update offered", "Update to 6? with Update and Not now.", "notification notifications alert popup offer ask"),
+    spec(Row::NotifyOffer, Section::Notifications, "Update offered", "Update to 6? with Update and Not now.", "notification notifications alert popup offer ask add not on list"),
     spec(Row::NotifyRecorded, Section::Notifications, "Episode recorded", "Recorded, with Undo.", "notification notifications alert popup recorded undo"),
     spec(Row::NotifyStarted, Section::Notifications, "Started airing", "When a show on Plan to watch starts airing.", "notification notifications alert popup airing premiere plan to watch"),
     spec(Row::ReleaseMu, Section::Manga, "MangaUpdates", "Release data for Publishing from MangaUpdates.", "manga release data source sources mangaupdates publishing chapters latest"),
@@ -1015,8 +1015,8 @@ fn row_el(s: &State, r: Row) -> El {
         ),
         Row::Auto => {
             let now = match (p.auto, p.auto_skips) {
-                (true, false) => "On: confident matches are recorded at once, with Undo in the banner. Unsure matches, episodes that skip ahead, and players seen by their open file only, still ask.",
-                (true, true) => "On: confident matches are recorded at once, with Undo in the banner. Unsure matches, episodes not aired yet, rewatches, and players seen by their open file only, still ask.",
+                (true, false) => "On: confident matches are recorded at once, with Undo in the banner. Unsure matches, anime not on your list, episodes that skip ahead, and players seen by their open file only, still ask.",
+                (true, true) => "On: confident matches are recorded at once, with Undo in the banner. Unsure matches, anime not on your list, episodes not aired yet, rewatches, and players seen by their open file only, still ask.",
                 (false, _) => "Off: a banner and a notification ask first; nothing changes until you click Update. Off by default.",
             };
             line("Update automatically", now, switch("set/auto".into(), "Update automatically", p.auto, State::set_auto))
@@ -1091,7 +1091,7 @@ fn row_el(s: &State, r: Row) -> El {
         Row::NotifyOffer => notify(
             "Update offered",
             // The Windows toast answers the question with Yes (`notes/windows.rs`).
-            if cfg!(windows) { "\u{201c}Update to 6?\u{201d} with Yes and Not now, which act as in the banner." } else { "\u{201c}Update to 6?\u{201d} with Update and Not now, which act as in the banner." },
+            if cfg!(windows) { "\u{201c}Update to 6?\u{201d} with Yes and Not now, which act as in the banner. Also asks to add an anime that isn't on your list." } else { "\u{201c}Update to 6?\u{201d} with Update and Not now, which act as in the banner. Also asks to add an anime that isn't on your list." },
             "set/notify-offer",
             p.notify.offer,
             crate::notes::Kind::Offer,

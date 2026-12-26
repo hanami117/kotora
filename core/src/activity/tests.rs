@@ -80,6 +80,10 @@ fn backlog_and_adds_count_as_they_should() {
     let m = Media { id: 3, title: "Three".into(), episodes: Some(12), ..Media::default() };
     s.add_to_list("mal", &m, Status::Completed, None, T).unwrap();
     assert_eq!(units(&s), [(2, 4, 5)]);
+    // Added as Completed at the film just watched: that one.
+    let m = Media { id: 4, title: "Four".into(), episodes: Some(1), ..Media::default() };
+    s.add_to_list("mal", &m, Status::Completed, Some(1), T).unwrap();
+    assert_eq!(units(&s), [(2, 4, 5), (4, 0, 1)]);
 }
 
 #[test]

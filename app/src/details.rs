@@ -197,38 +197,52 @@ impl State {
         self.fetch_details(id, kind);
     }
 
-    /// Now Playing, "Not on your list": add it as Watching at the playing episode (add and
-    /// record in one change; no episode in the name: at 0), and from then on the file counts as
-    /// this anime (as a pick in "Wrong anime…"). The banner says it was recorded, with Undo.
+    /// The button of Now Playing's "Not on your list" card ([`State::add_choice`]).
     pub fn add_playing(&mut self) {
-        let Some(n) = self.now.as_ref() else { return };
-        let kotora_core::recognize::Found::NotOnList { media_id, title } = n.found.clone() else { return };
-        let episode = n.episode().filter(|ep| *ep > 0);
-        // What recognition knows; the queue worker fills in the rest (episodes, type) from the
-        // service right after the add.
-        let media = kotora_core::Media { id: media_id, title, title_en: n.alt_titles.en.clone(), title_ja: n.alt_titles.ja.clone(), cover_url: n.cover_url.clone(), ..Default::default() };
-        match self.add_media_at(media, Status::Watching, episode) {
-            Ok(_) => {
-                self.pick_anime(media_id);
-                if let (Some(ep), Some(n)) = (episode, &mut self.now) {
-                    n.recorded = Some(crate::now::Recorded {
-                        id: media_id,
-                        episode: ep,
-                        old_progress: 0,
-                        old_status: Status::Watching,
-                        completed: false,
-                        auto: false,
-                        old_rewatching: false,
-                        old_times: 0,
-                        rewatch: false,
-                        skipped: None,
-                    });
-                    n.acted = true;
-                    n.dismissed = false;
-                }
-            }
-            Err(e) => self.error = Some(e),
+        let Some(a) = self.add_choice() else { return };
+        if let Err(e) = self.add_as(a) {
+            self.error = Some(e);
         }
+    }
+
+    /// Adds what plays, with its episode recorded in the same change (none in the name: at 0),
+    /// and from then on the file counts as this anime (as a pick in "Wrong anime…"). The banner
+    /// says it was added, with Undo. Returns the entry's title and the episode.
+    pub(crate) fn add_as(&mut self, a: crate::now::AddOffer) -> Result<(String, u32), String> {
+        let Some(n) = self.now.as_ref() else { return Err("Nothing is playing.".into()) };
+        let kotora_core::recognize::Found::NotOnList { media_id, title } = n.found.clone() else { return Err("That anime is on your list already.".into()) };
+        // Its details, else what recognition knows: the queue worker then fills in the rest
+        // (episodes, type) from the service right after the add.
+        let media = match &n.off_list.media {
+            Some(m) => (**m).clone(),
+            None => kotora_core::Media { id: media_id, title, title_en: n.alt_titles.en.clone(), title_ja: n.alt_titles.ja.clone(), cover_url: n.cover_url.clone(), ..Default::default() },
+        };
+        let added = !self.entries.iter().any(|e| e.id == media_id);
+        let i = self.add_media_at(media, a.status, a.episode)?;
+        let title = self.entries[i].title.clone();
+        // This play is the one recorded: a completed entry doesn't ask "Watching it again?".
+        if let Some(n) = self.now.as_mut().filter(|_| a.episode.is_some()) {
+            n.counted = true;
+        }
+        self.pick_anime(media_id);
+        if let (Some(ep), Some(n)) = (a.episode, &mut self.now) {
+            n.recorded = Some(crate::now::Recorded {
+                id: media_id,
+                episode: ep,
+                old_progress: 0,
+                old_status: Status::Watching,
+                completed: a.status == Status::Completed,
+                auto: false,
+                old_rewatching: false,
+                old_times: 0,
+                rewatch: false,
+                skipped: None,
+                added,
+            });
+            n.acted = true;
+            n.dismissed = false;
+        }
+        Ok((title, a.episode.unwrap_or(0)))
     }
 
     /// "Add to list" on the page (an anime, or a manga to the manga list).

@@ -11,7 +11,7 @@
 //! kot airing     your anime airing in the next 7 days (also `kot schedule`)
 //! kot publishing your Reading manga's latest chapters (MangaUpdates; also `kot chapters`)
 //! kot now        what plays, and the episode Kotora offers to record
-//! kot confirm    record the offered episode (the banner's Update)
+//! kot confirm    record the offered episode, or add the anime (the banner's Update or Add)
 //! kot dismiss    not now
 //! kot add QUERY|ID [--status S]
 //! kot remove TITLE|ID [--yes]  take it off the list (asks first)
@@ -67,7 +67,7 @@ Commands:
   airing, schedule      your anime airing in the next 7 days (estimated)
   publishing, chapters  your Reading manga: latest chapter, to read, next
                         release (estimated). Release data: MangaUpdates
-  confirm               record the offered episode
+  confirm               record the offered episode, or add what isn't on your list
   dismiss               not now: hide the offer for this file
   rewatch TITLE|ID      watch a completed anime again from episode 1
   next TITLE            play the next episode of TITLE from your
@@ -650,7 +650,11 @@ fn queue_text(ops: &[QueueItem]) -> String {
 
 fn now_text(now: Option<&NowInfo>) -> String {
     let Some(n) = now else { return "Nothing is playing.\n".into() };
-    let state = if n.playing { "Playing" } else { "Paused" };
+    let state = match (n.closed, n.playing) {
+        (true, _) => "Closed",
+        (_, true) => "Playing",
+        _ => "Paused",
+    };
     let pct = n.percent.map(|p| format!(", {p}%")).unwrap_or_default();
     let overall = n.overall.map(|o| format!(" ({o} overall)")).unwrap_or_default();
     let ep = n.episode.map(|e| format!(" episode {e}{overall}")).unwrap_or_default();
@@ -660,7 +664,11 @@ fn now_text(now: Option<&NowInfo>) -> String {
         (None, Some(ep)) if n.dismissed => format!("  Episode {ep} offered; you said not now (kot confirm records it).\n"),
         (None, Some(ep)) if n.reached => format!("  Update to episode {ep}? kot confirm\n"),
         (None, Some(ep)) => format!("  Episode {ep} is offered once it counts as watched (kot confirm records it now).\n"),
-        (None, None) => "  Nothing to record.\n".into(),
+        (None, None) => match &n.add {
+            Some(add) if n.dismissed => format!("  {add}? You said not now (kot confirm adds it).\n"),
+            Some(add) => format!("  {add}? kot confirm\n"),
+            None => "  Nothing to record.\n".into(),
+        },
     });
     if let (None, Some(note)) = (n.recorded, &n.note) {
         out.push_str(&format!("  {note}\n"));
@@ -977,6 +985,11 @@ mod tests {
         assert!(now_text(Some(&skip)).ends_with("  Update to episode 8? kot confirm\n  Skips episode 7: Kotora asks before it records.\n"));
         assert!(now_text(Some(&NowInfo { recorded: Some(6), ..n.clone() })).ends_with("Recorded episode 6.\n"));
         assert!(now_text(Some(&NowInfo { offer: None, ..n.clone() })).ends_with("Nothing to record.\n"));
+        // Not on the list: what confirm adds, also after the player closed.
+        let add = NowInfo { offer: None, add: Some("Add as Completed".into()), playing: false, closed: true, ..n.clone() };
+        let text = now_text(Some(&add));
+        assert!(text.starts_with("Closed in mpv") && text.ends_with("  Add as Completed? kot confirm\n"), "{text}");
+        assert!(now_text(Some(&NowInfo { dismissed: true, ..add })).ends_with("  Add as Completed? You said not now (kot confirm adds it).\n"));
         // Numbered across seasons: the entry's episode and the file's.
         let abs = NowInfo { file: "[Hoshi] Lanterns of Kirigaoka - 22 (1080p).mkv".into(), title: "Lanterns of Kirigaoka Part 2".into(), episode: Some(9), overall: Some(22), offer: Some(9), ..n };
         assert!(now_text(Some(&abs)).starts_with("Playing in mpv (IPC socket, 82%): Lanterns of Kirigaoka Part 2 episode 9 (22 overall)\n"));
