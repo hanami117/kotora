@@ -102,6 +102,45 @@ pub struct QueueItem {
     pub theirs_changed_at: Option<i64>,
 }
 
+/// The Sync queue in short: what Settings' row says, and the number on its tab.
+#[derive(uniffi::Record, Clone, Debug, PartialEq)]
+pub struct QueueSummary {
+    /// What only the user can settle: a choice to make, a refused change, a change held by a
+    /// sign-in. The red number; a change that goes by itself is no reason for one.
+    pub attention: u32,
+    /// Changes Kotora sends by itself.
+    pub waiting: u32,
+    /// The service whose changes wait for a new sign-in.
+    pub sign_in: Option<Service>,
+    /// "Everything is sent.", "1 change needs your choice. 2 more wait."
+    pub text: String,
+}
+
+fn changes(n: u32) -> String {
+    if n == 1 { "1 change".into() } else { format!("{n} changes") }
+}
+
+/// The queue in words, what needs the user first: "1 change needs your choice. 2 more wait."
+#[uniffi::export]
+pub fn queue_words(needs_choice: u32, failed: u32, waiting: u32) -> String {
+    let mut says = Vec::new();
+    if needs_choice > 0 {
+        says.push(format!("{} {} your choice.", changes(needs_choice), if needs_choice == 1 { "needs" } else { "need" }));
+    }
+    if failed > 0 {
+        says.push(format!("{} couldn\u{2019}t be sent. Tap to see why.", changes(failed)));
+    }
+    match (waiting, says.is_empty()) {
+        (0, true) => says.push("Everything is sent.".into()),
+        (0, false) => {}
+        (1, true) => says.push("1 change waits. Kotora sends it by itself.".into()),
+        (n, true) => says.push(format!("{n} changes wait. Kotora sends them by itself.")),
+        (1, false) => says.push("1 more waits.".into()),
+        (n, false) => says.push(format!("{n} more wait.")),
+    }
+    says.join(" ")
+}
+
 fn kind_of(k: MediaKind) -> Kind {
     k.into()
 }
@@ -217,6 +256,14 @@ impl Kotora {
     fn service_fmt(&self, service: Service) -> ScoreFormat {
         self.score_format(&self.store(), service)
     }
+
+    /// The accounts on the queue page's main part: signed in, or with changes that wait for a
+    /// sign-in. Not the mirror's (its own part, `mirror.rs`).
+    fn queue_services(&self) -> Vec<Service> {
+        let store = self.store();
+        let mirror_to = self.mirror_link_now(&store).map(|l| l.to.name());
+        Service::ALL.into_iter().filter(|s| Some(s.name()) != mirror_to && (self.signed_in(*s) || store.open_count(s.name()).unwrap_or(0) > 0)).collect()
+    }
 }
 
 #[uniffi::export]
@@ -325,13 +372,11 @@ impl Kotora {
         self.queue_edit(kind, id, Change { rewatching: Some(false), progress: Some(progress), ..Default::default() }, msg)
     }
 
-    /// The sync queue of every signed-in account: conflicts, waiting, failed, sent today.
+    /// The sync queue of every account: conflicts, waiting, failed, sent today.
     pub fn queue_items(&self) -> Vec<QueueItem> {
         let now = time::now_unix();
         let mut out = Vec::new();
-        // The mirror's changes have their own part of the page (`mirror.rs`), as on the desktop.
-        let mirror_to = self.store().mirror_link().ok().flatten().map(|l| l.to.name());
-        for service in Service::ALL.into_iter().filter(|s| self.signed_in(*s) && Some(s.name()) != mirror_to) {
+        for service in self.queue_services() {
             let fmt = self.service_fmt(service);
             let store = self.store();
             for op in store.queue(service.name(), now).unwrap_or_default() {
@@ -365,9 +410,43 @@ impl Kotora {
     /// Conflicts waiting for a pick, all accounts.
     pub fn conflict_count(&self) -> u32 {
         let now = time::now_unix();
+        let services = self.queue_services();
         let store = self.store();
-        let mirror_to = store.mirror_link().ok().flatten().map(|l| l.to.name());
-        Service::ALL.into_iter().filter(|s| self.signed_in(*s) && Some(s.name()) != mirror_to).map(|s| store.queue(s.name(), now).unwrap_or_default().iter().filter(|o| o.state == OpState::Conflict).count() as u32).sum()
+        services.into_iter().map(|s| store.queue(s.name(), now).unwrap_or_default().iter().filter(|o| o.state == OpState::Conflict).count() as u32).sum()
+    }
+
+    /// What the queue holds and what to do about it, the mirror's part too: the same changes the
+    /// page shows, so the row, the number and the page always agree. Local.
+    pub fn queue_summary(&self) -> QueueSummary {
+        let now = time::now_unix();
+        let store = self.store();
+        let (mut choose, mut failed, mut waiting) = (0u32, 0u32, 0u32);
+        let mut held: Vec<(Service, u32)> = Vec::new();
+        for service in Service::ALL {
+            let ops = store.queue(service.name(), now).unwrap_or_default();
+            let count = |f: fn(OpState) -> bool| ops.iter().filter(|o| f(o.state)).count() as u32;
+            choose += count(|s| s == OpState::Conflict);
+            failed += count(|s| s == OpState::Failed);
+            match count(|s| matches!(s, OpState::Queued | OpState::Sending)) {
+                0 => {}
+                n if self.can_send(&store, service) => waiting += n,
+                n => held.push((service, n)),
+            }
+        }
+        if self.mirror_link_now(&store).is_some() {
+            choose += store.web_edits().unwrap_or_default().len() as u32;
+            waiting += store.mirror_waits().unwrap_or_default().iter().filter(|w| w.error.is_none()).count() as u32;
+        }
+        let mut says: Vec<String> = held.iter().map(|(s, n)| format!("Sign in to {} again to send {}.", s.id().title(), changes(*n))).collect();
+        if held.is_empty() || choose + failed + waiting > 0 {
+            says.push(queue_words(choose, failed, waiting));
+        }
+        QueueSummary { attention: choose + failed + held.iter().map(|h| h.1).sum::<u32>(), waiting, sign_in: held.first().map(|h| h.0), text: says.join(" ") }
+    }
+
+    /// "Try again" on a change that couldn't be sent, the mirror's too (the app then flushes).
+    pub fn try_again(&self, id: i64) -> Result<(), KotoraError> {
+        Ok(self.store().retry_failed(id)?)
     }
 
     /// A conflict, "Keep mine" ("Remove anyway"): ours goes over the service's version.

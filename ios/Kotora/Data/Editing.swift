@@ -24,10 +24,13 @@ protocol EntryEditing: AnyObject, Sendable {
     func notAiredQuestion(kind: MediaKind, id: UInt32) async -> String?
 
     func queueItems() async -> [QueueItem]
-    func conflictCount() async -> UInt32
+    /// What the queue holds, in words, and how much of it needs the user (the tab's number).
+    func queueSummary() async -> QueueSummary
     func keepMine(_ item: QueueItem) async throws
     func takeTheirs(_ item: QueueItem) async throws
     func discard(_ item: QueueItem) async throws
+    /// A change that couldn't be sent waits again (the mirror's too: the ids are one sequence).
+    func tryAgain(_ id: Int64) async throws
     func retryNow() async throws
 }
 
@@ -55,15 +58,17 @@ extension CoreRepository: EntryEditing {
     func setScore(kind: MediaKind, id: UInt32, points: UInt32?) async throws -> Edit? { try await work { try self.kotora.setScore(kind: kind, id: id, points: points) } }
     func notAiredQuestion(kind: MediaKind, id: UInt32) async -> String? { await work { self.kotora.notAiredQuestion(kind: kind, id: id) } }
     func queueItems() async -> [QueueItem] { await work { self.kotora.queueItems() } }
-    func conflictCount() async -> UInt32 { await work { self.kotora.conflictCount() } }
+    func queueSummary() async -> QueueSummary { await work { self.kotora.queueSummary() } }
     func keepMine(_ item: QueueItem) async throws { try await work { try self.kotora.keepMine(service: item.service, id: item.id) } }
     func takeTheirs(_ item: QueueItem) async throws { try await work { try self.kotora.takeTheirs(service: item.service, id: item.id) } }
     func discard(_ item: QueueItem) async throws { try await work { try self.kotora.discard(service: item.service, id: item.id) } }
+    func tryAgain(_ id: Int64) async throws { try await work { try self.kotora.tryAgain(id: id) } }
     func retryNow() async throws { try await work { try self.kotora.retryNow() } }
 }
 
 /// Sample data: the rules are the core's own (`editorStep`, …, pure functions); the saved values
-/// and the queue stay in memory. One made-up conflict shows the queue page.
+/// and the queue stay in memory. A made-up conflict, a refused change and a waiting one show the
+/// queue page.
 extension SampleRepository: EntryEditing {
     private static let queueLock = NSLock()
     nonisolated(unsafe) private static var queue: [QueueItem] = [
@@ -72,7 +77,15 @@ extension SampleRepository: EntryEditing {
                   editedAt: Int64(Date().timeIntervalSince1970) - 1_800, sentAt: nil,
                   mine: "Progress 15 / 24 · Score 8", theirs: "Progress 13 / 24 · Score 7", theirsEntry: "13 / 24, Watching, score 7",
                   theirsChangedAt: Int64(Date().timeIntervalSince1970) - 600),
+        plain(2, 31, "Shiosai Diner", .failed, "Progress 8 → 9", error: "MyAnimeList answered HTTP 400 (invalid number of episodes)"),
+        plain(3, 3, "Kagerou Bakery", .waiting, "Progress 4 → 5"),
     ]
+
+    private static func plain(_ id: Int64, _ mediaId: UInt32, _ title: String, _ state: QueueState, _ what: String, error: String? = nil) -> QueueItem {
+        QueueItem(service: .mal, id: id, kind: .anime, mediaId: mediaId, title: title, coverUrl: nil, state: state, what: what, edits: 1, error: error,
+                  added: false, removed: false, editedAt: Int64(Date().timeIntervalSince1970) - 300 * id, sentAt: nil, mine: "", theirs: nil,
+                  theirsEntry: nil, theirsChangedAt: nil)
+    }
 
     private func sampleQueue<T>(_ f: (inout [QueueItem]) -> T) -> T {
         Self.queueLock.lock()
@@ -197,7 +210,19 @@ extension SampleRepository: EntryEditing {
     }
 
     func queueItems() async -> [QueueItem] { sampleQueue { $0 } }
-    func conflictCount() async -> UInt32 { sampleQueue { UInt32($0.filter { $0.state == .conflict }.count) } }
+    func queueSummary() async -> QueueSummary {
+        let states = sampleQueue { $0.map(\.state) }
+        let count = { (s: QueueState) in UInt32(states.filter { $0 == s }.count) }
+        let (choice, failed, waiting) = (count(.conflict), count(.failed), count(.waiting))
+        return QueueSummary(attention: choice + failed, waiting: waiting, signIn: nil, text: queueWords(needsChoice: choice, failed: failed, waiting: waiting))
+    }
+    func tryAgain(_ id: Int64) async throws {
+        sampleQueue { q in
+            guard let i = q.firstIndex(where: { $0.id == id }) else { return }
+            q[i].state = .waiting
+            q[i].error = nil
+        }
+    }
     func keepMine(_ item: QueueItem) async throws { sampleQueue { q in q.removeAll { $0.id == item.id } } }
     func takeTheirs(_ item: QueueItem) async throws { sampleQueue { q in q.removeAll { $0.id == item.id } } }
     func discard(_ item: QueueItem) async throws { sampleQueue { q in q.removeAll { $0.id == item.id } } }

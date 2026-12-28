@@ -81,7 +81,7 @@ extension AppModel {
         }
     }
 
-    enum QueueAction { case keepMine, takeTheirs, discard }
+    enum QueueAction { case keepMine, takeTheirs, tryAgain, discard }
 
     func queue(_ action: QueueAction, _ item: QueueItem) async {
         guard let e = editing else { return }
@@ -89,6 +89,7 @@ extension AppModel {
             switch action {
             case .keepMine: try await e.keepMine(item)
             case .takeTheirs: try await e.takeTheirs(item)
+            case .tryAgain: try await e.tryAgain(item.id)
             case .discard: try await e.discard(item)
             }
             await reload()

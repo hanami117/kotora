@@ -364,6 +364,9 @@ impl TokenVault for Vault {
 // ------------------------------------------------------------------------------------ Kotora
 
 const ACTIVE_KEY: &str = "mobile.active_service";
+/// `kv`, with the service's name: it refused the saved sign-in, so its changes wait for a new one.
+/// Saved, so the queue still says why after a restart or a background run.
+const REFUSED_KEY: &str = "mobile.sign_in_refused.";
 
 #[derive(uniffi::Object)]
 pub struct Kotora {
@@ -394,6 +397,17 @@ impl Kotora {
 
     fn signed_in(&self, service: Service) -> bool {
         self.tokens.load(service.name()).is_some()
+    }
+
+    /// Remembers that `service` refused the saved sign-in, or that it took it.
+    fn note_sign_in(store: &Store, service: Service, refused: bool) {
+        let key = format!("{REFUSED_KEY}{}", service.name());
+        let _ = if refused { store.kv_set(&key, "1") } else { store.kv_del(&key) };
+    }
+
+    /// Can the changes of `service` go, or do they wait for a new sign-in?
+    fn can_send(&self, store: &Store, service: Service) -> bool {
+        self.signed_in(service) && store.kv_get(&format!("{REFUSED_KEY}{}", service.name())).ok().flatten().is_none()
     }
 
     fn service(&self, service: Service) -> Result<Box<dyn ListService>, KotoraError> {
@@ -433,6 +447,7 @@ impl Kotora {
             let _ = self.tokens.forget(service.name());
             return Err(KotoraError::SignInFailed { message: e.to_string() });
         }
+        Self::note_sign_in(&store, service, false);
         let _ = store.set_picture(service.name(), user.picture.as_deref(), time::now_unix());
         let _ = store.set_profile(service.name(), &user.profile);
         // The first account (or the one just signed in to, when the other isn't) is the active one.
@@ -544,6 +559,10 @@ impl Kotora {
         paths::create_private_dir(&data).map_err(|e| other(format!("Can't make the data folder: {e}")))?;
         let db = data.join("kotora.db");
         let store = Store::open(&db)?;
+        // A phone's system can end the app while it sends: that change waits again, as on the desktop.
+        for s in Service::ALL {
+            let _ = store.queue_start(s.name(), time::now_unix());
+        }
         let tokens = TokenStore::with_vault(Arc::new(Vault(platform.clone())));
         Ok(Arc::new(Kotora { db, store: Mutex::new(store), tokens, ids, platform }))
     }
@@ -631,6 +650,7 @@ impl Kotora {
         self.tokens.forget(service.name()).map_err(other)?;
         let mut store = self.store();
         store.clear_service(service.name())?;
+        Self::note_sign_in(&store, service, false);
         if store.kv_get(ACTIVE_KEY)?.as_deref() == Some(service.name()) {
             store.kv_del(ACTIVE_KEY)?;
         }
@@ -774,7 +794,13 @@ impl Kotora {
         let mut svc = self.service(service)?;
         let mut store = self.own_store()?;
         let now = time::now_unix();
-        let items = svc.fetch_list()?;
+        let fetched = svc.fetch_list();
+        match &fetched {
+            Ok(_) => Self::note_sign_in(&store, service, false),
+            Err(ServiceError::SignInAgain) => Self::note_sign_in(&store, service, true),
+            Err(_) => {}
+        }
+        let items = fetched?;
         let name = service.name();
         let old = store.load_list(name).unwrap_or_default();
         store.replace_list(name, &items, now)?;
@@ -817,10 +843,14 @@ impl Kotora {
                     }
                     Step::SignInAgain => {
                         report.sign_in_again = true;
+                        Self::note_sign_in(&store, service, true);
                         break;
                     }
                     Step::Handled { outcome, .. } => match outcome {
-                        Outcome::Sent | Outcome::AlreadyThere => report.sent += 1,
+                        Outcome::Sent | Outcome::AlreadyThere => {
+                            report.sent += 1;
+                            Self::note_sign_in(&store, service, false);
+                        }
                         Outcome::Conflict => report.conflicts += 1,
                         Outcome::Failed(m) => {
                             report.failed += 1;

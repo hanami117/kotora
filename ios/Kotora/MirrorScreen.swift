@@ -249,14 +249,15 @@ struct MirrorScreen: View {
     }
 }
 
-/// The Sync queue page's mirror part, under the main queue (desktop `queue_section`).
+/// The Sync queue page's mirror part, under the main queue (desktop `queue_section`). The page
+/// reads it, to know when nothing at all waits.
 struct MirrorQueueSection: View {
     @Environment(\.palette) private var p
     @EnvironmentObject private var model: AppModel
-    @State private var q: MirrorQueue?
+    @Binding var q: MirrorQueue?
 
     var body: some View {
-        VStack(spacing: 0) { // not a Group: its .task would never run while q is nil
+        VStack(spacing: 0) {
             if let q {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 8) {
@@ -301,7 +302,6 @@ struct MirrorQueueSection: View {
                 .accessibilityIdentifier("queue/mirror")
             }
         }
-        .task(id: model.list.version) { q = await model.mirror?.mirrorQueue() }
     }
 
     private func act(_ f: (MirrorRepository) async throws -> Void) async {
@@ -323,13 +323,21 @@ struct MirrorQueueSection: View {
                     Text(r.title).font(Inter.medium(15)).foregroundStyle(p.text).lineLimit(1)
                     Text(r.what).font(Inter.regular(13)).monospacedDigit().foregroundStyle(p.dim)
                     if let n = r.note {
-                        Text(n).font(Inter.regular(12)).foregroundStyle(r.noteIsError ? p.dropped : p.faint).lineLimit(2)
+                        Text(n).font(Inter.regular(12)).foregroundStyle(r.noteIsError ? p.dropped : p.faint)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Text(r.age).font(Inter.regular(12)).foregroundStyle(p.faint)
+                    if r.canDiscard {
+                        HStack(spacing: 8) {
+                            MirrorButton(title: "Try again", primary: true) { await act { _ in try await model.editing?.tryAgain(r.id) } }
+                            MirrorButton(title: "Discard") { await act { try await $0.mirrorDiscard(r.id) } }
+                        }
+                        .padding(.top, 6)
+                    }
                 }
                 Spacer(minLength: 4)
                 if r.canDiscard {
-                    MirrorButton(title: "Discard") { await act { try await $0.mirrorDiscard(r.id) } }
+                    EmptyView()
                 } else if r.sent {
                     Label(r.state, systemImage: "checkmark").font(Inter.medium(12)).foregroundStyle(p.watching)
                 } else {

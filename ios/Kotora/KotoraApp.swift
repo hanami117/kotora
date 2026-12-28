@@ -179,7 +179,8 @@ struct SignedInView: View {
 
             SettingsScreen()
                 .tabItem { Label("Settings", systemImage: "slider.horizontal.3") }
-                .badge(Int(model.list.waiting))
+                // Only what needs the user: a change that goes by itself is no reason for a red number.
+                .badge(Int(model.list.queue.attention))
                 .tag(Tab.settings)
         }
         .tint(p.accent)

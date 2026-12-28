@@ -50,13 +50,19 @@ struct AboutLinks: View {
     @Environment(\.openURL) private var openURL
 
     var body: some View {
-        ListLine(title: "Links", subtitle: "The website, and the source code on GitHub.") { EmptyView() } trailing: { EmptyView() }
-        HStack(spacing: 16) {
-            link("kotora.moe", siteUrl())
-            link("Source code", sourceUrl())
-            Spacer()
+        // One line of the card: the links under their title, then the divider.
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Links").font(Inter.medium(15)).foregroundStyle(p.text)
+                Text("The website, and the source code on GitHub.").font(Inter.regular(12.5)).foregroundStyle(p.faint)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 20) {
+                link("kotora.moe", siteUrl())
+                link("Source code", sourceUrl())
+            }
         }
-        .padding(.horizontal, 16).padding(.top, -6).padding(.bottom, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16).padding(.vertical, 12)
         Rectangle().fill(p.border).frame(height: 1).padding(.leading, 16)
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: "heart").font(.system(size: 16)).foregroundStyle(p.accentHi).padding(.top, 2)

@@ -504,7 +504,7 @@ fn part_view(part: &Part, heading: bool, (fm, ft): (ScoreFormat, ScoreFormat)) -
 impl Kotora {
     /// The saved link, when it is this active list's. A link of the other direction (made
     /// before a switch of services) goes, as the desktop's switch drops it.
-    fn mirror_link_now(&self, store: &Store) -> Option<Link> {
+    pub(crate) fn mirror_link_now(&self, store: &Store) -> Option<Link> {
         let link = store.mirror_link().ok().flatten()?;
         // The active service read from `store` itself: `self.active()` would lock it again.
         let saved = store.kv_get(ACTIVE_KEY).ok().flatten().and_then(|s| Service::from_name(&s));
@@ -1024,6 +1024,9 @@ mod tests {
         assert_eq!(s.waiting, 1);
         let q = k.mirror_queue().unwrap();
         assert_eq!((q.heading.as_str(), q.groups[0].label.as_str(), q.groups[0].rows.len()), ("AniList mirror", "WAITING", 1));
+        // The queue in short counts both parts of the page.
+        let short = k.queue_summary();
+        assert_eq!((short.attention, short.waiting, k.queue_items().len()), (0, 3, 2));
         assert_eq!(k.mirror_target().as_deref(), Some("AniList"));
         // An edit on the main list follows to the mirror (core's queue, same transaction).
         k.plus_one(MediaKind::Anime, 2).unwrap();
@@ -1058,6 +1061,14 @@ mod tests {
         let run = k.mirror_refresh(true);
         assert_eq!(run.trouble.as_deref(), Some("Not signed in to AniList: its changes wait."));
         assert!(k.mirror_state().unwrap().note.ends_with("Not signed in to AniList: its changes wait."));
+        let short = k.queue_summary();
+        assert_eq!((short.sign_in, short.text.as_str()), (Some(Service::AniList), "Sign in to AniList again to send 2 changes."));
+        assert!(k.queue_items().is_empty(), "they are in the mirror's part of the page");
+        // The main list's sign-in gone instead: no mirror any more, and its changes stay on the page.
+        k.tokens.forget("mal").unwrap();
+        sign_in(&k, Service::AniList);
+        assert!(k.mirror_queue().is_none());
+        assert_eq!(k.queue_items().len() as u32, k.queue_summary().waiting);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

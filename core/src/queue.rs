@@ -463,6 +463,13 @@ impl Store {
         Ok(())
     }
 
+    /// "Try again" on a change the service refused: it waits again, from a fresh start. What it was
+    /// based on stays, so an entry changed there meanwhile is still a conflict, never overwritten.
+    pub fn retry_failed(&self, id: i64) -> Result<()> {
+        self.conn.execute("UPDATE pending_op SET state = 'queued', attempts = 0, next_try = 0, error = NULL WHERE id = ?1 AND state = 'failed'", [id])?;
+        Ok(())
+    }
+
     fn set_state(&self, id: i64, state: OpState) -> Result<()> {
         self.conn.execute("UPDATE pending_op SET state = ?2 WHERE id = ?1", params![id, state.name()])?;
         Ok(())

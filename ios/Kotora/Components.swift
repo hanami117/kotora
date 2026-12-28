@@ -193,6 +193,8 @@ struct ListLine<Leading: View, Trailing: View>: View {
     @Environment(\.palette) private var p
     let title: String
     var subtitle: String? = nil
+    /// The subtitle says something to act on: easier to read than the usual faint line.
+    var strong = false
     var divider = true
     @ViewBuilder var leading: Leading
     @ViewBuilder var trailing: Trailing
@@ -203,7 +205,7 @@ struct ListLine<Leading: View, Trailing: View>: View {
                 leading
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(Inter.medium(15)).foregroundStyle(p.text)
-                    if let subtitle { Text(subtitle).font(Inter.regular(12.5)).foregroundStyle(p.faint) }
+                    if let subtitle { Text(subtitle).font(Inter.regular(12.5)).foregroundStyle(strong ? p.text : p.faint) }
                 }
                 Spacer(minLength: 8)
                 trailing

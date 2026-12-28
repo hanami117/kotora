@@ -299,6 +299,116 @@ fn the_queue_lists_changes_and_discard_puts_the_entry_back() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A service that answers every request the same way; `Dies` is the app ended in mid-send.
+#[derive(Clone)]
+enum Answer {
+    Dies,
+    Says(ServiceError),
+    Has(kotora_core::Remote),
+}
+
+struct Scripted(Service, Answer);
+
+impl ListService for Scripted {
+    fn name(&self) -> &'static str {
+        self.0.name()
+    }
+    fn title(&self) -> &'static str {
+        self.0.id().title()
+    }
+    fn user_name(&mut self) -> Result<String, ServiceError> {
+        Ok("made-up-user".into())
+    }
+    fn fetch_list(&mut self) -> Result<Vec<ListItem>, ServiceError> {
+        Ok(Vec::new())
+    }
+    fn get_entry(&mut self, _id: u32) -> Result<Option<kotora_core::Remote>, ServiceError> {
+        match &self.1 {
+            Answer::Dies => std::panic::resume_unwind(Box::new("the app ended")),
+            Answer::Says(e) => Err(e.clone()),
+            Answer::Has(r) => Ok(Some(*r)),
+        }
+    }
+    fn update_entry(&mut self, id: u32, _change: &Change) -> Result<kotora_core::Remote, ServiceError> {
+        self.get_entry(id).map(|r| r.unwrap())
+    }
+    fn delete_entry(&mut self, _id: u32) -> Result<(), ServiceError> {
+        Ok(())
+    }
+}
+
+fn send(k: &Kotora, service: Service, answer: Answer) {
+    let mut store = k.own_store().unwrap();
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| queue::step(&mut store, &mut Scripted(service, answer), time::now_unix()).unwrap()));
+}
+
+#[test]
+fn a_change_caught_in_mid_send_waits_again_at_the_next_start() {
+    let dir = scratch("mid-send");
+    let (k, _) = open(&dir, ids());
+    sign_in_fake(&k, Service::Mal);
+    fill(&k);
+    k.plus_one(MediaKind::Anime, 1).unwrap();
+    send(&k, Service::Mal, Answer::Dies);
+    let q = k.queue_items();
+    assert_eq!(q[0].state, QueueState::Sending);
+    assert!(k.discard(Service::Mal, q[0].id).is_err(), "nothing can be done with it");
+    drop(k);
+
+    let (k, _) = open(&dir, ids());
+    sign_in_fake(&k, Service::Mal);
+    assert_eq!(k.queue_items()[0].state, QueueState::Waiting);
+    assert_eq!(k.store().next_wait("mal", time::now_unix()).unwrap(), Some(0), "it goes with the next run");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_queue_in_short_says_what_to_do() {
+    let dir = scratch("summary");
+    let (k, _) = open(&dir, ids());
+    sign_in_fake(&k, Service::Mal);
+    fill(&k);
+    let says = |k: &Kotora| {
+        let q = k.queue_summary();
+        assert_eq!(q.attention + q.waiting, k.queue_items().iter().filter(|i| i.state != QueueState::Sent).count() as u32, "the number and the page agree");
+        (q.attention, q.sign_in, q.text)
+    };
+    assert_eq!(says(&k), (0, None, "Everything is sent.".into()));
+
+    // It goes by itself: no red number.
+    k.plus_one(MediaKind::Anime, 1).unwrap();
+    assert_eq!(says(&k), (0, None, "1 change waits. Kotora sends it by itself.".into()));
+
+    // The service has a newer entry: a choice.
+    let newer = kotora_core::Remote { values: Values { status: Status::Dropped, progress: 9, score: None, rewatching: false, times_rewatched: 0, volumes: 0 }, updated_at: i64::MAX / 2 };
+    send(&k, Service::Mal, Answer::Has(newer));
+    assert_eq!(says(&k), (1, None, "1 change needs your choice.".into()));
+
+    // Refused: the reason is on the page, and it can go again.
+    k.plus_one(MediaKind::Anime, 2).unwrap();
+    send(&k, Service::Mal, Answer::Says(ServiceError::Other("MyAnimeList said no.".into())));
+    k.plus_one(MediaKind::Anime, 3).unwrap();
+    assert_eq!(says(&k), (2, None, "1 change needs your choice. 1 change couldn\u{2019}t be sent. Tap to see why. 1 more waits.".into()));
+    let failed = k.queue_items().into_iter().find(|i| i.state == QueueState::Failed).unwrap();
+    assert_eq!(failed.error.as_deref(), Some("MyAnimeList said no."));
+    k.try_again(failed.id).unwrap();
+    let again = k.queue_items().into_iter().find(|i| i.id == failed.id).unwrap();
+    assert_eq!((again.state, again.error), (QueueState::Waiting, None));
+    assert_eq!(says(&k), (1, None, "1 change needs your choice. 2 more wait.".into()));
+
+    // The service refused the sign-in: what waits needs the user, and a new sign-in clears it.
+    Kotora::note_sign_in(&k.store(), Service::Mal, true);
+    assert_eq!(says(&k), (3, Some(Service::Mal), "Sign in to MyAnimeList again to send 2 changes. 1 change needs your choice.".into()));
+    k.save_account(Service::Mal, &User { name: "made-up-user".into(), ..Default::default() }).unwrap();
+    assert_eq!(says(&k).1, None);
+    drop(k);
+
+    // The sign-in is gone altogether: its changes were counted and not on the page.
+    let (k, _) = open(&dir, ids());
+    assert_eq!(says(&k), (3, Some(Service::Mal), "Sign in to MyAnimeList again to send 2 changes. 1 change needs your choice.".into()));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_conflict_shows_both_sides_in_the_desktop_words() {
     use kotora_core::queue::{Op, OpState};

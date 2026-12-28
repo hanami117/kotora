@@ -11,7 +11,8 @@ struct SignInAgainBanner: View {
     var queue = false
 
     var body: some View {
-        if let s = model.expired {
+        // On the queue page also a service whose changes wait for it, not only the shown list's.
+        if let s = model.expired ?? (queue ? model.list.queue.signIn : nil) {
             HStack(spacing: 12) {
                 Text(text(s)).font(Inter.regular(14)).foregroundStyle(p.text)
                     .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)

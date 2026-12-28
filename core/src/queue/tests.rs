@@ -296,6 +296,25 @@ fn sign_in_again_keeps_the_queue() {
 }
 
 #[test]
+fn a_refused_change_tried_again_never_overwrites_a_newer_entry() {
+    let (mut s, mut f) = setup();
+    let id = s.enqueue("mal", 1, progress(4), 500).unwrap().unwrap();
+    s.retry_failed(id).unwrap();
+    f.errors.extend([ServiceError::Other("no".into())]);
+    step(&mut s, &mut f, 600).unwrap();
+    assert_eq!(s.queue("mal", 600).unwrap()[0].state, OpState::Failed);
+    // Changed on the website after our edit, further on than ours.
+    f.remote.insert(1, Remote { values: v(Status::Completed, 12, None), updated_at: 550 });
+    s.retry_failed(id).unwrap();
+    let op = s.queue("mal", 601).unwrap().remove(0);
+    assert_eq!((op.state, op.attempts, op.error), (OpState::Queued, 0, None));
+    assert_eq!(step(&mut s, &mut f, 601).unwrap(), Step::Handled { kind: Kind::Anime, media_id: 1, outcome: Outcome::Conflict });
+    s.retry_failed(id).unwrap();
+    assert_eq!(s.queue("mal", 602).unwrap()[0].state, OpState::Conflict, "only a refused change");
+    assert_eq!(f.remote[&1].values.progress, 12);
+}
+
+#[test]
 fn a_refused_change_fails_with_the_services_words_until_edited_or_discarded() {
     let (mut s, mut f) = setup();
     s.enqueue("mal", 1, progress(13), 500).unwrap();

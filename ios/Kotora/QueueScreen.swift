@@ -1,11 +1,13 @@
 import SwiftUI
 
-/// The sync queue, as the desktop's: conflicts as cards (Keep mine / Take theirs), then Waiting,
-/// Failed and Sent today. Every signed-in account's changes.
+/// The sync queue, as the desktop's: conflicts as cards (Keep mine / Take theirs), then what
+/// couldn't be sent, what waits and what went today, each with what there is to do about it.
+/// Every account's changes.
 struct QueueScreen: View {
     @Environment(\.palette) private var p
     @EnvironmentObject private var model: AppModel
     @State private var items: [QueueItem] = []
+    @State private var mirror: MirrorQueue?
     @State private var loaded = false
 
     var body: some View {
@@ -13,7 +15,7 @@ struct QueueScreen: View {
             VStack(alignment: .leading, spacing: 0) {
                 SignInAgainBanner(queue: true).padding(.top, 6)
                 notices
-                if loaded && items.isEmpty {
+                if loaded && items.isEmpty && mirror == nil {
                     VStack(spacing: 4) {
                         Text("Nothing waiting").font(Inter.semibold(17)).foregroundStyle(p.text)
                         Text("Your changes go here first, then to \(model.session.active?.service.label ?? "the service").")
@@ -22,11 +24,12 @@ struct QueueScreen: View {
                     .frame(maxWidth: .infinity).padding(.top, 80).padding(.horizontal, 24)
                 }
                 ForEach(items.filter { $0.state == .conflict }, id: \.id) { ConflictCard(item: $0).padding(.top, 12) }
-                group("Waiting", items.filter { $0.state == .waiting || $0.state == .sending }, count: true)
-                group("Failed", items.filter { $0.state == .failed }, count: true)
-                group("Sent today", items.filter { $0.state == .sent }, count: false)
+                group("Couldn’t be sent", items.filter { $0.state == .failed }, note: "Try again, or discard the change: the entry goes back to how it was.")
+                let waiting = items.filter { $0.state == .waiting || $0.state == .sending }
+                group("Waiting", waiting, note: waitingNote(waiting))
+                group("Sent today", items.filter { $0.state == .sent })
                 // The mirror's part (Mirror edits), under the main queue as on the desktop.
-                MirrorQueueSection()
+                MirrorQueueSection(q: $mirror)
             }
             .padding(.bottom, 32)
         }
@@ -41,6 +44,7 @@ struct QueueScreen: View {
         .refreshable { await model.refresh() }
         .task(id: model.list.version) {
             items = await model.editing?.queueItems() ?? []
+            mirror = await model.mirror?.mirrorQueue()
             loaded = true
         }
     }
@@ -60,13 +64,23 @@ struct QueueScreen: View {
         }
     }
 
-    @ViewBuilder private func group(_ title: String, _ list: [QueueItem], count: Bool) -> some View {
+    private func waitingNote(_ list: [QueueItem]) -> String {
+        if let s = model.list.queue.signIn, list.allSatisfy({ $0.service == s }) { return "Kotora sends these once you sign in to \(s.label) again." }
+        return "Kotora sends these by itself. You don’t need to do anything."
+    }
+
+    /// `note`: what to do about these changes, under them; they also get a count.
+    @ViewBuilder private func group(_ title: String, _ list: [QueueItem], note: String? = nil) -> some View {
         if !list.isEmpty {
-            SectionTitle(text: count ? "\(title) \(list.count)" : title)
+            SectionTitle(text: note == nil ? title : "\(title) \(list.count)")
             Card {
                 ForEach(Array(list.enumerated()), id: \.element.id) { i, item in
                     QueueLine(item: item, divider: i < list.count - 1)
                 }
+            }
+            if let note {
+                Text(note).font(Inter.regular(12.5)).foregroundStyle(p.dim).fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 20).padding(.top, 8)
             }
         }
     }
@@ -91,9 +105,18 @@ private struct QueueLine: View {
                     }
                     if let e = item.error, item.state == .failed || item.state == .waiting {
                         Text(item.state == .failed ? e : "\(e); Kotora tries again by itself")
-                            .font(Inter.regular(12)).foregroundStyle(item.state == .failed ? p.dropped : p.faint).lineLimit(2)
+                            .font(Inter.regular(12)).foregroundStyle(item.state == .failed ? p.dropped : p.faint)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Text(ago(item.sentAt ?? item.editedAt, nowSeconds())).font(Inter.regular(12)).foregroundStyle(p.faint)
+                    if item.state == .failed {
+                        // Under the reason, which is shown in full.
+                        HStack(spacing: 8) {
+                            QueueButton(title: "Try again", primary: true) { await model.queue(.tryAgain, item) }
+                            QueueButton(title: item.removed ? "Undo" : "Discard") { await model.queue(.discard, item) }
+                        }
+                        .padding(.top, 6)
+                    }
                 }
                 Spacer(minLength: 4)
                 end
@@ -106,13 +129,13 @@ private struct QueueLine: View {
 
     @ViewBuilder private var end: some View {
         switch item.state {
-        case .waiting where item.removed, .failed where item.removed:
+        case .waiting where item.removed:
             HStack(spacing: 6) {
-                if item.state == .waiting { QueuePill(text: "Waiting", color: p.onHold) }
+                QueuePill(text: "Waiting", color: p.onHold)
                 QueueButton(title: "Undo") { await model.queue(.discard, item) }
             }
         case .failed:
-            QueueButton(title: "Discard") { await model.queue(.discard, item) }
+            EmptyView()
         case .sent:
             Label("Sent", systemImage: "checkmark").font(Inter.medium(12)).foregroundStyle(p.watching)
         case .sending:
@@ -234,19 +257,22 @@ private struct QueuePill: View {
     }
 }
 
-/// Settings' line to the queue: what waits, and the conflicts that want a pick.
+/// Settings' line to the queue: what is in it and what to do, with the tab's red number.
 struct QueueLink: View {
     @Environment(\.palette) private var p
     @EnvironmentObject private var model: AppModel
-    let waiting: UInt32
-    @State private var conflicts: UInt32 = 0
     @State private var open = false
 
     var body: some View {
+        let q = model.list.queue
         Button { open = true } label: {
-            ListLine(title: "Sync queue", subtitle: subtitle, divider: false) { EmptyView() } trailing: {
+            ListLine(title: "Sync queue", subtitle: q.text, strong: q.attention > 0, divider: false) { EmptyView() } trailing: {
                 HStack(spacing: 8) {
-                    if conflicts > 0 { QueuePill(text: conflicts == 1 ? "1 conflict" : "\(conflicts) conflicts", color: p.accent) }
+                    if q.attention > 0 {
+                        Text("\(q.attention)").font(Inter.semibold(12)).monospacedDigit().foregroundStyle(.white)
+                            .padding(.horizontal, 6).frame(minWidth: 20, minHeight: 20)
+                            .background(Capsule().fill(Color(uiColor: .systemRed)))
+                    }
                     Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(p.faint)
                 }
             }
@@ -254,7 +280,6 @@ struct QueueLink: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("settings/queue")
-        .task(id: model.list.version) { conflicts = await model.editing?.conflictCount() ?? 0 }
         .sheet(isPresented: $open) {
             NavigationStack {
                 QueueScreen().toolbar {
@@ -264,9 +289,5 @@ struct QueueLink: View {
             .environment(\.palette, p)
             .environmentObject(model)
         }
-    }
-
-    private var subtitle: String {
-        waiting == 0 ? "Everything is sent." : "\(waiting) waiting to sync"
     }
 }

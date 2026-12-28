@@ -36,6 +36,13 @@ All notable changes to Kotora. Versions follow [semantic versioning](https://sem
   times, as the desktop since 0.5.2. The note on the Airing page says which times are exact, and a notification with
   an exact time no longer says it is estimated.
 - **iOS and Android, Airing:** the TV filter keeps TV specials, as on the desktop.
+- **iOS and Android: a change could wait in the Sync queue forever.** When the system closed the app in the middle of
+  a send, that change stayed "Sending": it never went out and couldn't be discarded. It now waits again at the next
+  start and goes out, as on the desktop. Changes held by a missing sign-in were counted and not shown on the page.
+- **iOS: the red number on Settings says what it wants.** It counts only what needs you: a conflict, a change that
+  couldn't be sent, a sign-in. A change that goes out by itself no longer lights it. The Sync queue line in Settings
+  has the same number and says what to do, and the page shows the whole error, with Try again next to Discard.
+- **iOS, Settings → About:** the website and source code links are lined up under their title.
 
 ## [0.6.3] - 2026-12-21
 

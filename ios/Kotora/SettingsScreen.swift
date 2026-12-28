@@ -10,7 +10,6 @@ struct SettingsScreen: View {
 
     var body: some View {
         let accounts = model.session.accounts
-        let waiting = model.list.waiting
         NavigationStack {
         VStack(spacing: 0) {
             AppBar(title: "Settings") { AccountMenu() }
@@ -39,7 +38,7 @@ struct SettingsScreen: View {
                                 }
                             }
                         }
-                        QueueLink(waiting: waiting)
+                        QueueLink()
                         // Mirror edits to the other service (MirrorScreen.swift).
                         MirrorSettingsRow()
                     }

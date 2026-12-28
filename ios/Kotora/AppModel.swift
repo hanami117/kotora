@@ -51,6 +51,8 @@ struct ListUi: Equatable {
     var counts: [StatusCount] = []
     var syncedAt: Int64?
     var waiting: UInt32 = 0
+    /// The Sync queue in words, and how much of it needs the user (the Settings tab's number).
+    var queue = QueueSummary(attention: 0, waiting: 0, signIn: nil, text: "")
     var syncing = false
     /// The last sync's problem ("Can't reach MyAnimeList."), shown in the sync line.
     var problem: String?
@@ -155,6 +157,7 @@ final class AppModel: ObservableObject {
             l.counts = try await r.counts(kind: l.kind)
             l.syncedAt = await r.syncedAt(kind: l.kind)
             l.waiting = await r.waitingCount()
+            if let e = editing { l.queue = await e.queueSummary() }
             l.loaded = true
             if let e = editing { scoreChoices = ((try? await e.scoreScale())?.choices ?? []).reversed() }
         } catch KotoraError.NotSignedIn {
