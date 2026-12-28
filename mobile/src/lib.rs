@@ -792,6 +792,8 @@ impl Kotora {
             kotora_core::sync::MangaSync::Failed(e) => return Err(e.into()),
             kotora_core::sync::MangaSync::NotSaved(m) => return Err(other(m)),
         };
+        // The exact times of a MyAnimeList list's airing shows, when due (after everything is saved).
+        self.refresh_air_times(&store, service);
         Ok(SyncReport { service, anime: store.load_list(name)?.len() as u32, manga, synced_at: now })
     }
 

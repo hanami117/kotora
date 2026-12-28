@@ -43,7 +43,7 @@ pub struct SeasonGrid {
 fn keeps_type(t: AiringType, format: &str) -> bool {
     match t {
         AiringType::All => true,
-        AiringType::Tv => format == "tv",
+        AiringType::Tv => matches!(format, "tv" | "tv_special"),
         AiringType::Ona => format == "ona",
         AiringType::Movie => format == "movie",
     }

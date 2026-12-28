@@ -29,6 +29,13 @@ All notable changes to Kotora. Versions follow [semantic versioning](https://sem
   played was not looked up again.
 - A notification asking about an anime goes when you pick another one in "Wrong anime…" or say "Not an anime".
 - `kot now` said "Paused" for a player that was closed.
+- **iOS and Android, Airing: a show that aired earlier today left Today**, as on the desktop before 0.6.0
+  ([#4](https://github.com/hanami117/kotora/issues/4)). The phones' week now comes from AniList's airing schedule
+  too, with the shows the season lists leave out.
+- **iOS and Android, MyAnimeList lists:** Airing, Home and the New episode notifications use AniList's exact air
+  times, as the desktop since 0.5.2. The note on the Airing page says which times are exact, and a notification with
+  an exact time no longer says it is estimated.
+- **iOS and Android, Airing:** the TV filter keeps TV specials, as on the desktop.
 
 ## [0.6.3] - 2026-12-21
 

@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// Airing, as on the desktop: the week (the next 7 days, by the estimated broadcast time in the
-/// phone's zone) and the season's anime, from the active service's season lists (the current
-/// season and the one before, kept for 12 hours), merged with the list's own airing shows.
+/// Airing, as on the desktop: the week (the next 7 days in the phone's zone, from AniList's airing
+/// schedule, else by the estimated broadcast time) and the season's anime, from the active
+/// service's season lists (the current season and the one before, kept for 12 hours), merged with
+/// the list's own airing shows.
 /// Pull down to ask again. The texts come from `kotora-mobile` in the desktop's words.
 struct AiringScreen: View {
     @Environment(\.palette) private var p
@@ -54,7 +55,7 @@ struct AiringScreen: View {
         } else if let page, page.hasShows {
             List {
                 if view == .week { week(page) } else { season(page) }
-                Text("Times are estimated; ~ marks estimated counts").font(Inter.regular(12)).foregroundStyle(p.faint)
+                Text(page.times).font(Inter.regular(12)).foregroundStyle(p.faint)
                     .frame(maxWidth: .infinity).padding(.vertical, 12)
                     .listRowBackground(p.bg).listRowSeparator(.hidden)
                 Color.clear.frame(height: 40).listRowBackground(p.bg).listRowSeparator(.hidden)

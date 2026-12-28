@@ -263,7 +263,7 @@ class SamplePages(private val now: Long, private val rows: () -> List<Row>) : Pa
                 cards += AiringCard(id, t, null, null, "${label(f)} · ${if (f == "movie") "1 ep" else "12 eps"} · ★ ${"%.2f".format(7.9 - i * .15)}", if (f == "movie") "Starts Dec 12, 2026" else "${listOf("Tue", "Wed", "Thu")[i % 3]} ${hhmm(plan[(i + 3) % 7])} · ep ${3 + i}", null, false, null) to -1
             }
             val sorted = if (order == AiringOrder.TO_WATCH) cards.sortedByDescending { it.second } else cards
-            return AiringPage("Fall 2026", "MyAnimeList", now - 3_600, false, true, days, untimed, sorted.map { it.first })
+            return AiringPage("Fall 2026", "MyAnimeList", now - 3_600, false, true, days, untimed, sorted.map { it.first }, "Times are estimated; ~ marks estimated counts")
         }
 
         fun samplePublishing(now: Long, sort: PublishingSort): PublishingPage {

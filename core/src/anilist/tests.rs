@@ -18,7 +18,6 @@ const LIST2: &str = include_str!("fixtures/list-chunk2.json");
 const DETAILS: &str = include_str!("fixtures/details.json");
 const SEASON: &str = include_str!("fixtures/season.json");
 const SEARCH: &str = include_str!("fixtures/search.json");
-#[cfg(feature = "desktop")]
 const SCHEDULE: &str = include_str!("fixtures/schedule.json");
 
 /// What a test transport saw: URL, bearer, JSON body.
@@ -346,7 +345,6 @@ fn a_season_page_reads_shows_mine_and_exact_airing() {
     assert_eq!(seen.lock().unwrap()[0].2["variables"], json!({ "season": "FALL", "year": 2026, "page": 2 }));
 }
 
-#[cfg(feature = "desktop")]
 #[test]
 fn the_airing_schedule_is_public_and_leaves_out_adult_and_broken_rows() {
     let (rows, more) = parse_schedule(data(SCHEDULE)).unwrap();

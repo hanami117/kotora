@@ -77,7 +77,7 @@ extension SampleRepository: PagesSource {
                        when: "Sat 17:30 · ep \(r.progress + 1)", status: r.status, lit: false, toWatch: "Caught up")
         }
         return AiringPage(season: "Fall 2026", serviceTitle: "MyAnimeList", fetchedAt: Int64(now.timeIntervalSince1970) - 3600, stale: false,
-                          hasShows: true, days: days, untimed: [], cards: mine == .off ? [] : cards)
+                          hasShows: true, days: days, untimed: [], cards: mine == .off ? [] : cards, times: "Times are estimated; ~ marks estimated counts")
     }
 
     func airingRefresh(force: Bool) async throws {}

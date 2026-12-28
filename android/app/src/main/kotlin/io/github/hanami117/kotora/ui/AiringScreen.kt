@@ -142,7 +142,7 @@ fun AiringScreen(
         }
         Filters(ui, onFilter, onOrder)
         if (ui.grid) {
-            Grid(week.cards, onShow, onAdd)
+            Grid(week.cards, onShow, onAdd, week.times)
             return@Column
         }
         if (week.days.all { it.slots.isEmpty() } && week.untimed.isEmpty()) {
@@ -165,7 +165,7 @@ fun AiringScreen(
             }
             item(key = "foot") {
                 Text(
-                    "Times are estimated; ~ marks estimated counts",
+                    week.times,
                     color = k.faint,
                     fontSize = 11.sp,
                     modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -390,7 +390,7 @@ private fun SeasonPicker(ui: AiringUi, current: String, onPick: (Int) -> Unit) {
 
 /** The season grid, two cards a row: cover, title, meta, when; the list's shows lit. */
 @Composable
-private fun Grid(cards: List<AiringCard>, onShow: (UInt) -> Unit, onAdd: (TitleStub, ListStatus) -> Unit = { _, _ -> }) {
+private fun Grid(cards: List<AiringCard>, onShow: (UInt) -> Unit, onAdd: (TitleStub, ListStatus) -> Unit = { _, _ -> }, times: String = "Times are estimated; ~ marks estimated counts") {
     val k = Kotora.colors
     if (cards.isEmpty()) {
         Empty("No anime with these filters", "Try Everything, or All types.")
@@ -399,7 +399,7 @@ private fun Grid(cards: List<AiringCard>, onShow: (UInt) -> Unit, onAdd: (TitleS
     LazyVerticalGrid(GridCells.Adaptive(160.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         items(cards, key = { it.id.toLong() }) { c -> SeasonCard(c, onShow, onAdd) }
         item(span = { GridItemSpan(maxLineSpan) }) {
-            Text("Times are estimated; ~ marks estimated counts", color = k.faint, fontSize = 11.sp, modifier = Modifier.fillMaxWidth().padding(8.dp), textAlign = TextAlign.Center)
+            Text(times, color = k.faint, fontSize = 11.sp, modifier = Modifier.fillMaxWidth().padding(8.dp), textAlign = TextAlign.Center)
         }
     }
 }

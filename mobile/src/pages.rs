@@ -4,7 +4,10 @@
 //!
 //! - **Airing**: [`Kotora::airing_page`] (local: the saved season lists and the list, merged as
 //!   on the desktop) and [`Kotora::airing_refresh`] (network: the current season and the one
-//!   before, from the active service, at the desktop's pace: [`airing::FRESH_SECS`]).
+//!   before, from the active service, at the desktop's pace: [`airing::FRESH_SECS`]). The days
+//!   come from AniList's airing schedule ([`schedule`]: public data, for both services), so an
+//!   episode that aired earlier today stays on today; where it has no saved copy the timetables
+//!   fill in. A MyAnimeList list gets AniList's exact times too ([`airtimes`]).
 //! - **Publishing**: [`Kotora::publishing_page`] (local: the saved MangaUpdates / MangaDex
 //!   files) and [`Kotora::publishing_refresh`] (network, only what is older than four hours unless
 //!   forced), plus the panel's link and reset.
@@ -13,16 +16,18 @@
 //!   (the estimated slots ahead, for a phone that can schedule a notification in advance). The
 //!   switches are the desktop's `[notifications]` in `config.toml`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use kotora_core::airing::{self, Season, SeasonAnime, Timetable, WEEK};
+use kotora_core::airing::{self, NextAiring, Season, SeasonAnime, Timetable};
 use kotora_core::airnotes::{self, What};
+use kotora_core::airtimes;
 use kotora_core::config::{self, Config};
 use kotora_core::mangaupdates::{self as mu, Cache, Confidence, Info, Key, ListRun, Matched, Pace, Source, Sources};
+use kotora_core::schedule;
 use kotora_core::service::ServiceError;
 use kotora_core::store::Store;
 use kotora_core::time::{self, Clock};
-use kotora_core::{ListItem, Scope, Status, mangadex, paths};
+use kotora_core::{ListItem, Scope, Status, anilist, mangadex, mal, paths};
 
 use crate::{Kotora, KotoraError, ListStatus, LogLevel, MediaKind, Service, other};
 
@@ -48,7 +53,7 @@ impl AiringType {
     fn keeps(self, format: &str) -> bool {
         match self {
             AiringType::All => true,
-            AiringType::Tv => format == "tv",
+            AiringType::Tv => matches!(format, "tv" | "tv_special"),
             AiringType::Ona => format == "ona",
             AiringType::Movie => format == "movie",
         }
@@ -150,13 +155,17 @@ pub struct AiringPage {
     pub service_title: String,
     /// When the current season's saved list was fetched; `None`: never.
     pub fetched_at: Option<i64>,
-    /// Whether the saved season lists need asking again (old or missing).
+    /// Whether the saved season lists or the schedule of the days shown need asking again (old
+    /// or missing).
     pub stale: bool,
     /// Any show at all (before the filters).
     pub has_shows: bool,
     pub days: Vec<AiringDay>,
     pub untimed: Vec<AiringUntimed>,
     pub cards: Vec<AiringCard>,
+    /// Which times are exact and which estimated, for the note under the page.
+    #[uniffi(default = "")]
+    pub times: String,
 }
 
 /// The Publishing page's order.
@@ -290,6 +299,45 @@ fn kind_label(format: &str) -> &'static str {
         "cm" => "CM",
         "pv" => "PV",
         _ => "",
+    }
+}
+
+/// Unix seconds of the midnight that starts local day `day` (a day number in the phone's zone).
+/// Summer time changes at night, never at midnight here, so two looks settle it.
+fn midnight(day: i64) -> i64 {
+    let mut t = day * DAY;
+    for _ in 0..2 {
+        t = day * DAY - Clock::local(t).offset;
+    }
+    t
+}
+
+/// The seven days the week shows, from the midnight that starts today.
+fn week_range(now: i64) -> (i64, i64) {
+    let today = Clock::local(now).day;
+    (midnight(today), midnight(today + 7))
+}
+
+/// A show's timetable: the season list's exact next airing, else the saved list's (`exact`), else
+/// the estimate from the weekly slot (the desktop's `show_timetable`).
+fn show_timetable(show: &SeasonAnime, exact: &HashMap<u32, NextAiring>) -> Option<Timetable> {
+    match (show.next_airing, exact.get(&show.id)) {
+        (None, Some(n)) => Some(Timetable::from_next(*n, show.episodes)),
+        _ => Timetable::of(show),
+    }
+}
+
+/// The note under the page (the desktop's `Times::note`), from the kinds of times shown:
+/// `[others, the list's]` by `[exact, estimated]`.
+fn times_note([[other_exact, other_est], [mine_exact, mine_est]]: [[bool; 2]; 2]) -> &'static str {
+    if !(mine_exact || other_exact) {
+        "Times are estimated; ~ marks estimated counts"
+    } else if !(mine_est || other_est) {
+        "Exact times; ~ marks estimated counts"
+    } else if !mine_est && !other_exact {
+        "Exact times for your shows; others estimated"
+    } else {
+        "Some times are estimated; ~ marks estimated counts"
     }
 }
 
@@ -514,20 +562,52 @@ impl Kotora {
         let prev = cur.previous();
         let c = store.season(name, cur)?;
         let p = store.season(name, prev)?;
-        let stale = !c.as_ref().is_some_and(|(_, at)| cur.is_fresh(cur, *at, now)) || !p.as_ref().is_some_and(|(_, at)| prev.is_fresh(cur, *at, now));
+        let (day0, day_end) = week_range(now);
+        let sched = schedule::load(&store, day0, day_end, now);
+        let stale = !sched.stale.is_empty()
+            || !c.as_ref().is_some_and(|(_, at)| cur.is_fresh(cur, *at, now)) || !p.as_ref().is_some_and(|(_, at)| prev.is_fresh(cur, *at, now));
         let fetched_at = c.as_ref().map(|(_, at)| *at);
         let list = store.load_list(name)?;
         drop(store);
         let shows = airing::merge(&c.map(|x| x.0).unwrap_or_default(), &p.map(|x| x.0).unwrap_or_default(), &list);
         let items: HashMap<u32, &ListItem> = list.iter().map(|it| (it.media.id, it)).collect();
         let by_id: HashMap<u32, &SeasonAnime> = shows.iter().map(|s| (s.id, s)).collect();
+        let exact: HashMap<u32, NextAiring> = list.iter().filter_map(|it| Some((it.media.id, it.media.next_airing?))).collect();
+        // The schedule's shows on this service, and the UTC days it has: there a timetable's slot
+        // gives way to it (a show it knows and hasn't that day doesn't air).
+        let mal = service == Service::Mal;
+        let sched_ids: HashSet<u32> = sched.items.iter().filter_map(|x| x.id_for(mal)).collect();
+        let sched_has = |at: i64| sched.covered.contains(&at.div_euclid(DAY));
 
         let clock = |t: i64| Clock::local(t);
         let today = clock(now);
-        let day0 = today.midnight();
-        let week_end = day0 + WEEK + 3600;
         let day_from_today = |t: i64| clock(t).day - today.day;
+        // Times shown: [others, the list's] by [exact, estimated].
+        let mut kinds = [[false; 2]; 2];
         let mut days: [Vec<AiringSlot>; 7] = Default::default();
+        let mut add_slot = |show: &SeasonAnime, item: Option<&ListItem>, episode: u32, at: i64, to_watch: Option<airing::ToWatch>| {
+            let Some(day) = usize::try_from(day_from_today(at)).ok().and_then(|d| days.get_mut(d)) else { return };
+            let note = if at <= now {
+                "aired".to_string()
+            } else if item.is_some() {
+                format!("in {}", airing::countdown(at - now))
+            } else {
+                String::new()
+            };
+            day.push(AiringSlot {
+                id: show.id,
+                title: show.title.clone(),
+                title_en: show.title_en.clone(),
+                cover_url: show.cover_url.clone(),
+                kind_label: kind_label(&show.format).into(),
+                episode,
+                at,
+                time: clock(at).hhmm(),
+                status: item.map(|it| ListStatus::from(it.status)),
+                note,
+                to_watch: to_watch.map(|w| w.label()),
+            });
+        };
         let mut untimed = Vec::new();
         let mut cards: Vec<(AiringCard, i64)> = Vec::new();
         for show in &shows {
@@ -537,34 +617,21 @@ impl Kotora {
             }
             let status = item.map(|it| ListStatus::from(it.status));
             let behind = items.get(&show.id).and_then(|it| to_watch_of(it, by_id.get(&show.id).copied(), now));
-            let tt = Timetable::of(show).map(|t| match item {
+            let tt = show_timetable(show, &exact).map(|t| match item {
                 Some(it) => t.with_progress(it.progress, now),
                 None => t,
             });
             let next = tt.and_then(|t| t.next(now));
+            let in_sched = sched_ids.contains(&show.id);
+            let is_exact = show.next_airing.is_some() || exact.contains_key(&show.id);
+            // A show in the schedule is timed by it (the pass below).
+            if tt.is_some() && !in_sched {
+                kinds[usize::from(item.is_some())][usize::from(!is_exact)] = true;
+            }
             match tt {
                 Some(t) => {
-                    if let Some((ep, at)) = t.slot_in(day0, week_end).filter(|(_, at)| (0..7).contains(&day_from_today(*at))) {
-                        let note = if at <= now {
-                            "aired".to_string()
-                        } else if item.is_some() {
-                            format!("in {}", airing::countdown(at - now))
-                        } else {
-                            String::new()
-                        };
-                        days[day_from_today(at) as usize].push(AiringSlot {
-                            id: show.id,
-                            title: show.title.clone(),
-                            title_en: show.title_en.clone(),
-                            cover_url: show.cover_url.clone(),
-                            kind_label: kind_label(&show.format).into(),
-                            episode: ep,
-                            at,
-                            time: clock(at).hhmm(),
-                            status,
-                            note,
-                            to_watch: behind.map(|w| w.label()),
-                        });
+                    if let Some((ep, at)) = t.slot_in(day0, day_end).filter(|(_, at)| !((is_exact || in_sched) && sched_has(*at))) {
+                        add_slot(show, item, ep, at, behind);
                     }
                 }
                 None if show.is_airing() => {
@@ -609,6 +676,18 @@ impl Kotora {
             let key = behind.map_or(-1, |w| i64::from(w.behind));
             cards.push((AiringCard { id: show.id, title: show.title.clone(), title_en: show.title_en.clone(), cover_url: show.cover_url.clone(), meta: meta.join(" \u{b7} "), when, status, lit, to_watch: behind.map(|w| w.label()) }, key));
         }
+        // The schedule's episodes, on the days it has: also shows the season lists leave out.
+        for x in &sched.items {
+            let Some(id) = x.id_for(mal) else { continue };
+            let own = if by_id.contains_key(&id) { None } else { x.show_for(mal) };
+            let Some(show) = by_id.get(&id).copied().or(own.as_ref()) else { continue };
+            let item = items.get(&id).copied().filter(|it| it.status != Status::Dropped);
+            if !kind.keeps(&show.format) || !mine_filter.keeps(item.is_some()) {
+                continue;
+            }
+            kinds[usize::from(item.is_some())][0] = true;
+            add_slot(show, item, x.episode, x.at, item.and_then(|it| to_watch_of(it, Some(show), now)));
+        }
         if order == AiringOrder::ToWatch {
             cards.sort_by_key(|(_, k)| std::cmp::Reverse(*k));
         }
@@ -617,7 +696,7 @@ impl Kotora {
             .enumerate()
             .map(|(d, mut slots)| {
                 slots.sort_by_key(|s| (s.at, s.status.is_none()));
-                let c = clock(day0 + d as i64 * DAY + 12 * 3600);
+                let c = clock(midnight(today.day + d as i64) + 12 * 3600);
                 let name = format!("{} {} {}", DAY_LONG[usize::from(c.weekday)], MONTHS[(c.month as usize + 11) % 12], c.date);
                 let label = match d {
                     0 => format!("Today \u{b7} {name}"),
@@ -628,7 +707,56 @@ impl Kotora {
                 AiringDay { label, today: d == 0, on_list: if n > 0 { format!("{n} on your list") } else { String::new() }, slots }
             })
             .collect();
-        Ok(AiringPage { season: cur.label(), service_title: service.id().title().into(), fetched_at, stale, has_shows: !shows.is_empty(), days, untimed, cards: cards.into_iter().map(|c| c.0).collect() })
+        Ok(AiringPage { season: cur.label(), service_title: service.id().title().into(), fetched_at, stale, has_shows: !shows.is_empty() || !sched.items.is_empty(), days, untimed, cards: cards.into_iter().map(|c| c.0).collect(), times: times_note(kinds).into() })
+    }
+
+    /// The current season and the one before from the active service, when due.
+    fn refresh_seasons(&self, store: &Store, service: Service, force: bool, now: i64) -> Result<(), KotoraError> {
+        let cur = Season::of(now);
+        let prev = cur.previous();
+        let mut svc = self.service(service)?;
+        for (se, keep) in [(cur, prev), (prev, cur)] {
+            let fresh = store.season(service.name(), se)?.is_some_and(|(_, at)| se.is_fresh(cur, at, now));
+            if fresh && !force {
+                continue;
+            }
+            match season_pages(svc.as_mut(), se) {
+                Ok(all) => store.save_season(service.name(), se, &all, now, &[keep])?,
+                Err(e) => {
+                    let text = error_text(&e, service);
+                    return Err(match e {
+                        ServiceError::Offline(_) => KotoraError::Offline { message: text },
+                        ServiceError::SignInAgain => KotoraError::SignInAgain,
+                        ServiceError::RateLimited => KotoraError::RateLimited,
+                        ServiceError::Other(_) => KotoraError::Other { message: text },
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// AniList's schedule of the days shown, those missing or old (all of them, `force`). Public
+    /// data, so any account. A failure is only logged: the saved days or the timetables show.
+    fn refresh_schedule(&self, store: &Store, force: bool, now: i64) {
+        let (day0, day_end) = week_range(now);
+        let mut client = anilist::Client::new(mal::UreqTransport::default());
+        if let Err(e) = schedule::refresh(store, day0, day_end, now, force, &mut |from, to, page| client.schedule(from, to, page)) {
+            self.log(LogLevel::Warn, format!("airing schedule: {}", error_text(&e, Service::AniList)));
+        }
+    }
+
+    /// The exact air times of a MyAnimeList list's airing shows, from AniList's public data, when
+    /// they are due ([`airtimes`]: usually one request, none while fresh or held off). The saved
+    /// list carries them from then on. A failure leaves the slot estimates, and says nothing.
+    /// Unlike the desktop also with the mirror on: the phones' pages don't read its times.
+    pub(crate) fn refresh_air_times(&self, store: &Store, service: Service) {
+        if service != Service::Mal {
+            return;
+        }
+        let Ok(items) = store.load_list(service.name()) else { return };
+        let mut client = anilist::Client::new(mal::UreqTransport::default());
+        airtimes::refresh(store, &items, time::now_unix(), &mut |ids| client.next_airing_by_mal(ids));
     }
 
     /// New Started airing and New episode notifications at `now` (each once).
@@ -710,6 +838,8 @@ impl Kotora {
 }
 
 fn episode_notice(it: &ListItem, ep: u32, at: i64) -> Notice {
+    // With an exact time (AniList's, or kept for a MyAnimeList list) it airs then.
+    let estimated = if it.media.next_airing.is_some() { "" } else { "Estimated from the broadcast time. " };
     Notice {
         // The desktop's id: one notification per episode.
         id: format!("kotora-{}-ep{ep}", it.media.id),
@@ -717,7 +847,7 @@ fn episode_notice(it: &ListItem, ep: u32, at: i64) -> Notice {
         media_kind: MediaKind::Anime,
         media_id: it.media.id,
         title: format!("{} \u{b7} Ep {ep} is out", it.media.title),
-        body: format!("Estimated from the broadcast time. You\u{2019}re at episode {}.", it.progress),
+        body: format!("{estimated}You\u{2019}re at episode {}.", it.progress),
         at,
     }
 }
@@ -729,34 +859,20 @@ impl Kotora {
         self.airing_page_at(kind, mine, order, time::now_unix())
     }
 
-    /// Asks the active service for the current season and the one before, when their saved
-    /// lists are old (or always, `force`). Network: call it off the main thread.
+    /// Asks the active service for the current season and the one before, and AniList for the
+    /// schedule of the week and a MyAnimeList list's exact air times: what is old (or always,
+    /// `force`). Network: call it off the main thread.
     pub fn airing_refresh(&self, force: bool) -> Result<(), KotoraError> {
         let service = self.active_or_err()?;
         let now = time::now_unix();
-        let cur = Season::of(now);
-        let prev = cur.previous();
         let store = self.own_store()?;
-        let mut svc = self.service(service)?;
-        for (se, keep) in [(cur, prev), (prev, cur)] {
-            let fresh = store.season(service.name(), se)?.is_some_and(|(_, at)| se.is_fresh(cur, at, now));
-            if fresh && !force {
-                continue;
-            }
-            match season_pages(svc.as_mut(), se) {
-                Ok(all) => store.save_season(service.name(), se, &all, now, &[keep])?,
-                Err(e) => {
-                    let text = error_text(&e, service);
-                    return Err(match e {
-                        ServiceError::Offline(_) => KotoraError::Offline { message: text },
-                        ServiceError::SignInAgain => KotoraError::SignInAgain,
-                        ServiceError::RateLimited => KotoraError::RateLimited,
-                        ServiceError::Other(_) => KotoraError::Other { message: text },
-                    });
-                }
-            }
+        let seasons = self.refresh_seasons(&store, service, force, now);
+        // The days don't wait for a season list that failed; offline or told to slow down, they do.
+        if !matches!(seasons, Err(KotoraError::Offline { .. } | KotoraError::RateLimited)) {
+            self.refresh_schedule(&store, force, now);
+            self.refresh_air_times(&store, service);
         }
-        Ok(())
+        seasons
     }
 
     /// Started airing and New episode notifications due now, each returned once (whatever the
@@ -905,7 +1021,8 @@ impl Kotora {
 pub(crate) mod tests {
     use super::*;
     use crate::{ClientIds, Paths, Platform};
-    use kotora_core::airing::Broadcast;
+    use kotora_core::airing::{Broadcast, WEEK};
+    use kotora_core::schedule::Airs;
     use kotora_core::Media;
     use std::sync::{Arc, Mutex};
 
@@ -982,6 +1099,86 @@ pub(crate) mod tests {
         // Not on my list: nothing.
         let none = k.airing_page_at(AiringType::All, AiringMine::Off, AiringOrder::Popular, now).unwrap();
         assert!(none.days.iter().all(|d| d.slots.is_empty()));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// An episode of AniList's schedule: AniList id `mal + 1000`.
+    fn airs(mal: u32, title: &str, episode: u32, at: i64) -> Airs {
+        let show = SeasonAnime { id: mal + 1000, title: title.into(), format: "tv".into(), air_status: "currently_airing".into(), ..Default::default() };
+        Airs { anilist: mal + 1000, mal: Some(mal), episode, at, show }
+    }
+
+    /// Issue #4 on the phones: the service's next airing moves a week on as soon as an episode
+    /// airs, and the show left Today with it.
+    #[test]
+    fn an_episode_that_aired_earlier_today_stays_on_today() {
+        let (k, dir) = signed_in_mal("airing-schedule");
+        // Saturday 23:30 JST, half an hour after episode 5 (at 23:00).
+        let now = EP1 + 4 * WEEK;
+        let aired = now - 1800;
+        let mut relay = show(1, "Hoshikuzu Relay", Status::Watching, 4);
+        relay.media.next_airing = Some(NextAiring { episode: 6, at: aired + WEEK });
+        // Known to the schedule, on a break this week: no line from its next airing's timetable.
+        let mut pause = show(2, "Tide Line", Status::Watching, 3);
+        pause.media.next_airing = Some(NextAiring { episode: 4, at: now + 2 * DAY });
+        k.store().replace_list("mal", &[relay, pause], EP1).unwrap();
+        let page = |mine| k.airing_page_at(AiringType::All, mine, AiringOrder::Popular, now).unwrap();
+        assert!(page(AiringMine::All).days[0].slots.is_empty(), "without the schedule the timetable has only next week's");
+
+        let (from, to) = week_range(now);
+        let items = [airs(1, "Hoshikuzu Relay", 5, aired), airs(9, "Night Ferry", 210, now + 600)];
+        schedule::save(&k.store(), &items, schedule::days(from, to), now);
+        let p = page(AiringMine::All);
+        let today: Vec<_> = p.days[0].slots.iter().map(|s| (s.id, s.episode, s.time.as_str(), s.note.as_str(), s.status)).collect();
+        // The one off the list isn't in any season list either (a long-running show).
+        assert_eq!(today, [(1, 5, "23:00", "aired", Some(ListStatus::Watching)), (9, 210, "23:40", "", None)]);
+        assert_eq!(p.days[0].slots[0].to_watch.as_deref(), Some("1 to watch"));
+        assert!(p.days[1..].iter().all(|d| d.slots.is_empty()), "the schedule has every day: nothing else airs");
+        assert_eq!(p.times, "Exact times; ~ marks estimated counts");
+        assert_eq!(page(AiringMine::On).days[0].slots.len(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_old_schedule_makes_the_page_stale() {
+        let (k, dir) = signed_in_mal("airing-schedule-stale");
+        let now = EP1 + 4 * WEEK;
+        let cur = Season::of(now);
+        k.store().save_season("mal", cur, &[], now, &[cur.previous()]).unwrap();
+        k.store().save_season("mal", cur.previous(), &[], now, &[cur]).unwrap();
+        let stale = |at| k.airing_page_at(AiringType::All, AiringMine::All, AiringOrder::Popular, at).unwrap().stale;
+        assert!(stale(now), "the seasons are fresh, the days were never asked for");
+        let (from, to) = week_range(now);
+        schedule::save(&k.store(), &[], schedule::days(from, to), now);
+        assert!(!stale(now + 60));
+        assert!(stale(now + schedule::FRESH));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A MyAnimeList list with AniList's times: the week, the note and the notification use them.
+    #[test]
+    fn exact_times_beat_the_weekly_slot_and_are_not_called_estimates() {
+        let (k, dir) = signed_in_mal("airing-exact");
+        let _config = crate::testenv::fresh_config();
+        let now = EP1 + 4 * WEEK + DAY;
+        let at = EP1 + 5 * WEEK + 900;
+        let season = SeasonAnime { id: 1, title: "Hoshikuzu Relay".into(), format: "tv".into(), air_status: "currently_airing".into(), start_date: Some("2026-10-03".into()), broadcast: Broadcast::parse("saturday", Some("23:30")), ..Default::default() };
+        k.store().save_season("mal", Season::of(now), &[season], now, &[]).unwrap();
+        k.store().replace_list("mal", &[show(1, "Hoshikuzu Relay", Status::Watching, 5)], EP1).unwrap();
+        let slot = || {
+            let p = k.airing_page_at(AiringType::All, AiringMine::All, AiringOrder::Popular, now).unwrap();
+            let s = p.days.iter().flat_map(|d| &d.slots).next().unwrap().clone();
+            (s.episode, s.at, p.times)
+        };
+        assert_eq!(slot(), (6, EP1 + 5 * WEEK, "Times are estimated; ~ marks estimated counts".into()));
+        assert_eq!(k.upcoming_at(WEEK, now).unwrap()[0].body, "Estimated from the broadcast time. You\u{2019}re at episode 5.");
+
+        // As a sync does it, with AniList's answer made up: a quarter of an hour after the slot.
+        let list = k.store().load_list("mal").unwrap();
+        airtimes::refresh(&k.store(), &list, time::now_unix(), &mut |ids| Ok(ids.iter().map(|id| (*id, Some(NextAiring { episode: 6, at }))).collect()));
+        assert_eq!(slot(), (6, at, "Exact times; ~ marks estimated counts".into()));
+        let up = k.upcoming_at(WEEK, now).unwrap();
+        assert_eq!((up[0].at, up[0].body.as_str()), (at, "You\u{2019}re at episode 5."));
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -480,7 +480,6 @@ media(season: $season, seasonYear: $year, type: ANIME, sort: POPULARITY_DESC, is
 
 /// Every episode airing in a time range (AniList's `airingSchedule`): public data, no token.
 /// `airingAt_greater` and `_lesser` are strict, so the caller widens the range by a second.
-#[cfg(feature = "desktop")]
 fn schedule_query() -> String {
     format!(
         "query ($from: Int, $to: Int, $page: Int) {{ Page(page: $page, perPage: {SEASON_PAGE}) {{ pageInfo {{ hasNextPage }} \
@@ -946,7 +945,6 @@ impl RawMedia {
 /// An airing schedule page (`Page { airingSchedules }`): every episode in the time range asked
 /// for, soonest first, and whether more follow. Adult media are left out (the season list asks
 /// `isAdult: false`; the schedule can't).
-#[cfg(feature = "desktop")]
 pub fn parse_schedule(data: Value) -> Result<(Vec<crate::schedule::Airs>, bool), ServiceError> {
     #[derive(Deserialize)]
     struct Data {
@@ -1255,7 +1253,6 @@ impl<T: Transport> Client<T> {
     /// One page (from 0) of every episode that airs in `[from, to)` (unix seconds), soonest
     /// first, and whether more follow. AniList's public data: no sign-in, no token, through the
     /// app's AniList budget. The Airing page's days (`schedule`), for any account.
-    #[cfg(feature = "desktop")]
     pub fn schedule(&mut self, from: i64, to: i64, page: u32) -> Result<(Vec<crate::schedule::Airs>, bool), ServiceError> {
         let vars = json!({ "from": from - 1, "to": to, "page": page + 1 });
         parse_schedule(self.send_query(None, &schedule_query(), vars)?)
