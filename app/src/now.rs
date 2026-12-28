@@ -1871,7 +1871,7 @@ mod tests {
 
     /// The next wake a `poll` left, as a headless runtime sees it (seconds from the last frame).
     fn wake_after_poll(s: State) -> Option<f64> {
-        let mut rt = rune::Runtime::new(s, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: true, scale: 1.0 });
         rt.poll = Some(crate::ui::poll);
         rt.frame(1.0 / 60.0);
         let at = rt.wake_deadline()?;
@@ -1945,7 +1945,7 @@ mod tests {
     #[ignore]
     fn tick_cost() {
         for page in [Page::NowPlaying, Page::Queue] {
-            let mut rt = rune::Runtime::new(playing_state(page), crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: true, scale: 1.0 });
+            let mut rt = crate::ui::test_runtime(playing_state(page), crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: true, scale: 1.0 });
             rt.poll = Some(crate::ui::poll);
             for _ in 0..3 {
                 rt.frame(1.0 / 60.0);

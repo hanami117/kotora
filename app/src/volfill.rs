@@ -493,7 +493,7 @@ mod tests {
     fn keys(name: &str) -> rune::Runtime<State> {
         let mut s = State::fake();
         (crate::scenes::SCENES.iter().find(|(n, _)| *n == name).unwrap().1)(&mut s);
-        let mut rt = rune::Runtime::new(s, crate::ui::view, (1360.0, 1400.0), rune::Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1360.0, 1400.0), rune::Env { system_dark: true, scale: 1.0 });
         for _ in 0..3 {
             rt.frame(1.0 / 60.0);
         }

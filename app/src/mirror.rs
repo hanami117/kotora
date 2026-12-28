@@ -1403,7 +1403,7 @@ mod tests {
             assert!(prev.mirror_status.is_empty(), "the anime part untouched");
         }
         // The view shows both parts, the manga one under its own keys.
-        let mut rt = rune::Runtime::new(s, crate::ui::view, (1280.0, 2400.0), rune::Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1280.0, 2400.0), rune::Env { system_dark: true, scale: 1.0 });
         crate::settings::open(&mut rt.state, crate::settings::Section::Account);
         rt.frame(1.0 / 60.0);
         for k in ["set/mirror-part", "set/mirror-manga-part", "set/mirror-manga-counts", "set/mirror-manga-heading", "set/mirror-actions"] {
@@ -1418,7 +1418,7 @@ mod tests {
         let render = |f: fn(&mut State)| {
             let mut s = State::fake();
             f(&mut s);
-            let mut rt = rune::Runtime::new(s, crate::ui::view, (1280.0, 1600.0), rune::Env { system_dark: true, scale: 1.0 });
+            let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1280.0, 1600.0), rune::Env { system_dark: true, scale: 1.0 });
             rt.frame(1.0 / 60.0);
             rt
         };

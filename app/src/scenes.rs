@@ -2686,7 +2686,7 @@ mod tests {
     fn render(name: &str, size: (f32, f32)) -> Runtime<State> {
         let mut s = State::fake();
         (SCENES.iter().find(|(n, _)| *n == name).unwrap().1)(&mut s);
-        let mut rt = Runtime::new(s, crate::ui::view, size, Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, size, Env { system_dark: true, scale: 1.0 });
         for _ in 0..3 {
             rt.frame(1.0 / 60.0);
         }
@@ -3361,7 +3361,7 @@ mod tests {
         render("settings-theme-dark", (1280.0, 800.0));
         assert!(!crate::theme::is_light(), "Dark");
         // System (the default): the desktop turns light, then dark again, while running.
-        let mut rt = Runtime::new(State::fake(), crate::ui::view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(State::fake(), crate::ui::view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
         rt.frame(1.0 / 60.0);
         assert!(crate::theme::is_light(), "a light desktop");
         rt.set_system_dark(true);
@@ -3386,7 +3386,7 @@ mod tests {
         let mut s = State::fake();
         s.prefs.page_keys = kotora_core::config::PageKeys::Alt;
         s.go(Page::List(Status::Watching));
-        let mut rt = Runtime::new(s, crate::ui::view, (1280.0, 800.0), Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1280.0, 800.0), Env { system_dark: true, scale: 1.0 });
         rt.on_key = Some(crate::ui::on_key);
         rt.frame(1.0 / 60.0);
         click(&mut rt, "search-input");
@@ -3962,7 +3962,7 @@ mod row_presses {
     fn rt(name: &str) -> Runtime<State> {
         let mut s = State::fake();
         (SCENES.iter().find(|(n, _)| *n == name).unwrap().1)(&mut s);
-        let mut rt = Runtime::new(s, crate::ui::view, (1280.0, 800.0), Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1280.0, 800.0), Env { system_dark: true, scale: 1.0 });
         for _ in 0..3 {
             rt.frame(1.0 / 60.0);
         }
@@ -4013,7 +4013,7 @@ mod row_presses {
         let mut s = State::fake();
         s.entries[0].title = "An Extremely Long Light Novel Title That Never Ends: The Girl Who Lit the Lantern on the Hill".into();
         s.refresh();
-        let mut rt = Runtime::new(s, crate::ui::view, (1000.0, 760.0), Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1000.0, 760.0), Env { system_dark: true, scale: 1.0 });
         for _ in 0..3 {
             rt.frame(1.0 / 60.0);
         }
@@ -4042,7 +4042,7 @@ mod mirror_links {
     fn keys(name: &str, size: (f32, f32)) -> rune::Runtime<State> {
         let mut s = State::fake();
         (SCENES.iter().find(|(n, _)| *n == name).unwrap().1)(&mut s);
-        let mut rt = rune::Runtime::new(s, crate::ui::view, size, rune::Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, size, rune::Env { system_dark: true, scale: 1.0 });
         for _ in 0..3 {
             rt.frame(1.0 / 60.0);
         }
@@ -4080,7 +4080,7 @@ mod settings_scroll {
         let (w, h) = (1360.0, 860.0);
         let mut s = State::fake();
         setup(&mut s);
-        let mut rt = rune::Runtime::new(s, crate::ui::view, (w, h), rune::Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (w, h), rune::Env { system_dark: true, scale: 1.0 });
         for _ in 0..3 {
             rt.frame(1.0 / 60.0);
         }
@@ -4141,7 +4141,7 @@ mod manga_polish {
     fn rt(name: &str) -> rune::Runtime<State> {
         let mut s = State::fake();
         (SCENES.iter().find(|(n, _)| *n == name).unwrap().1)(&mut s);
-        let mut rt = rune::Runtime::new(s, crate::ui::view, (1280.0, 900.0), rune::Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1280.0, 900.0), rune::Env { system_dark: true, scale: 1.0 });
         for _ in 0..3 {
             rt.frame(1.0 / 60.0);
         }

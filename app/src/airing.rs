@@ -3455,7 +3455,7 @@ mod fetch_tests {
         s.go(Page::Airing);
         s.airing_view(View::Season);
         let (w, h) = (2560.0, 1440.0);
-        let mut rt = rune::Runtime::new(s, crate::ui::view, (w, h), rune::Env { system_dark: true, scale: 2.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (w, h), rune::Env { system_dark: true, scale: 2.0 });
         let settle = |rt: &mut rune::Runtime<State>| {
             for _ in 0..40 {
                 rt.invalidate();

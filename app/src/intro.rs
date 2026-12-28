@@ -739,7 +739,7 @@ mod tests {
     }
 
     fn runtime(s: State, reduced: bool) -> rune::Runtime<State> {
-        let mut rt = rune::Runtime::new(s, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: true, scale: 1.0 });
+        let mut rt = crate::ui::test_runtime(s, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: true, scale: 1.0 });
         rt.poll = Some(crate::ui::poll);
         rt.on_key = Some(crate::ui::on_key);
         rt.set_system_reduced_motion(reduced);

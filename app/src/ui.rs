@@ -62,9 +62,22 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     el().key("shell").w_full().h_full().child(root).children(crate::intro::overlay(s, cx))
 }
 
+/// A window's `Runtime` for tests, made as the app's own window makes it: a bare `Runtime::new`
+/// animates every change, while a window lands what no click or key caused (see `poll`).
+#[cfg(test)]
+pub(crate) fn test_runtime(s: State, view: fn(&State, &mut Cx<State>) -> El, size: (f32, f32), env: rune::Env) -> rune::Runtime<State> {
+    let spec = rune::AppSpec { poll: None, on_key: None, ..rune::AppSpec::new("Kotora", size, State::fake, view) };
+    let mut rt = rune::App::new(spec).headless_runtime(size, env);
+    rt.state = s;
+    rt
+}
+
 /// Workers report through `update_if`. The one timer is the position of a playing file, only
 /// while a window shows it (`now::tick`); at rest `poll` has no change and asks for no wake.
 pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
+    // What appears by itself (a toast, a player found, covers) keeps its fade: Rune lands a change
+    // no click or key in the window caused unless it is asked to move.
+    tx.animated();
     // Both run: each may ask for its own wake.
     // The tray's line follows picks made in the window too (cheap: a string compare).
     s.sync_tray();
@@ -2808,5 +2821,38 @@ mod tests {
         assert_eq!(super::now_cover_url(&s, &n), Some("https://cdn.example.invalid/9001l.jpg"));
         n.found = kotora_core::recognize::Found::Nothing;
         assert_eq!(super::now_cover_url(&s, &n), None, "nothing matched: the tile");
+    }
+}
+
+#[cfg(test)]
+mod motion_tests {
+    use std::time::{Duration, Instant};
+
+    use crate::library::Toast;
+    use crate::model::State;
+
+    /// What appears by itself fades in and out, in a window as in a bare `Runtime`.
+    #[test]
+    fn a_toast_nobody_clicked_for_fades() {
+        let env = rune::Env { system_dark: true, scale: 1.0 };
+        let mut rt = super::test_runtime(State::fake(), super::view, (1280.0, 800.0), env);
+        rt.poll = Some(super::poll);
+        let opacity = |rt: &rune::Runtime<State>| rt.elements().into_iter().find(|e| e.key.as_deref() == Some("toast")).map(|e| e.opacity);
+        rt.frame(0.0);
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        rt.update(|s, _| s.toast = Some(Toast { text: "Added".into(), warn: false, until: Instant::now() + Duration::from_secs(60), undo: None }));
+        rt.frame(1.0 / 60.0);
+        let first = opacity(&rt).expect("the toast is there");
+        assert!(first < 0.9, "it fades in, not at once ({first})");
+        for _ in 0..60 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(opacity(&rt).is_some_and(|o| o > 0.99), "then it stays ({:?})", opacity(&rt));
+        rt.update(|s, _| s.toast.as_mut().unwrap().until = Instant::now());
+        rt.frame(1.0 / 60.0);
+        rt.frame(1.0 / 60.0);
+        assert!(opacity(&rt).is_some_and(|o| o < 1.0), "it fades out, not at once ({:?})", opacity(&rt));
     }
 }
