@@ -8,10 +8,16 @@ description = "Kotora: a native anime and manga tracker for Linux, macOS and Win
 
 [dependencies]
 # Rune is pre-release: pin a rev of its dev branch. Same rev as Uzumaki; bump both apps together.
-# Rune's default features minus `ogg-audio` (macOS Ogg playback; Kotora plays no sound).
+# Rune's default features minus sound (`audio-decode`, `ogg-audio`: Kotora plays none), spell
+# checking (`hunspell`: no field asks for it) and the web-only ones. Rune splits parts that were always
+# in into features of their own, and leaving one out still builds: without `x11` and `wayland-csd-*`
+# Linux has no X11 windows, no X11 clipboard and no window frame on GNOME. Compare this list with
+# Rune's `default` at every bump.
+# `tooling` keeps `--snap` and `--list-scenes` in release builds (debug builds always have them): the
+# Windows workflow snaps the program that ships.
 # `dbus` is the Linux tray (StatusNotifierItem, `tray_linux.rs`; it also brings the light/dark
-# portal); it adds zbus 6 and a tokio runtime on the tray's own thread. No effect on macOS.
-rune = { git = "https://github.com/anomalyco/rune", rev = "f3d04f3f2069d177d04c963b0ba9f6b2065e46eb", default-features = false, features = ["accessibility", "dbus", "embedded-fonts", "metal-backend", "svg"] }
+# portal), on the zbus 5 that Rune's accessibility builds. No effect on macOS.
+rune = { git = "https://github.com/anomalyco/rune", rev = "2c23e0a197e7024dfa247111e3a484e9d9e5d1bb", default-features = false, features = ["accessibility", "dbus", "embedded-fonts", "metal-backend", "png", "svg", "tooling", "wayland-csd-frame", "wayland-csd-title", "x11"] }
 kotora-core = { path = "../core" }
 kotora-detect = { path = "../detect" }
 # The `kot` protocol and socket (the app answers, `kot` asks).

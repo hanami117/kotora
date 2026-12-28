@@ -15,6 +15,8 @@ All notable changes to Kotora. Versions follow [semantic versioning](https://sem
   offered.
 
 ### Changed
+- **Rune, which draws Kotora, is a month newer.** Titles in any script your system has a font for show, where some came
+  out as empty boxes, and the text cursor blinks.
 - **Undo of an add takes the anime off your list again.** It stayed as Watching at episode 0.
 - Statistics count a film (or a last episode) added as Completed from Now Playing as watched that day.
 

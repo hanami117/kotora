@@ -16,3 +16,16 @@ opt-level = 2
 # One codegen unit: the stripped Linux x86_64 binary goes from 33.9 to 29.9 MB (the 30 MB budget), for about 30 s more on a full release build. No change in behaviour.
 [profile.release]
 codegen-units = 1
+
+# Rune builds with its own patched copies of these crates (its root Cargo.toml says what each patch
+# does) and apps that build Rune must patch them too. Always the same rev as `rune` in app/Cargo.toml.
+[patch.crates-io]
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "2c23e0a197e7024dfa247111e3a484e9d9e5d1bb" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "2c23e0a197e7024dfa247111e3a484e9d9e5d1bb" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "2c23e0a197e7024dfa247111e3a484e9d9e5d1bb" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "2c23e0a197e7024dfa247111e3a484e9d9e5d1bb" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "2c23e0a197e7024dfa247111e3a484e9d9e5d1bb" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "2c23e0a197e7024dfa247111e3a484e9d9e5d1bb" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "2c23e0a197e7024dfa247111e3a484e9d9e5d1bb" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "2c23e0a197e7024dfa247111e3a484e9d9e5d1bb" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "2c23e0a197e7024dfa247111e3a484e9d9e5d1bb" }

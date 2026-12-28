@@ -3153,6 +3153,12 @@ mod tests {
         assert!(rt.find("card/1000").is_some() && rt.find("card/1319").is_none());
     }
 
+    /// Whether `path` lies inside the element keyed `key`. A path joins keys with "/", so Rune
+    /// writes a key that holds one itself as `#!` and the key with its slashes escaped.
+    fn inside(path: &str, key: &str) -> bool {
+        path.contains(&format!("#!{}/", key.replace('/', "%2F")))
+    }
+
     #[test]
     fn home_shows_its_shelves() {
         for size in [(1280.0, 800.0), (960.0, 600.0)] {
@@ -3163,7 +3169,7 @@ mod tests {
         }
         // Airing this week: the episode on the poster, the day and time under the title.
         let rt = render("home-covers", (1280.0, 800.0));
-        let texts: Vec<String> = rt.elements().into_iter().filter(|e| e.path.contains("home/airing/scroll/")).filter_map(|e| e.text).collect();
+        let texts: Vec<String> = rt.elements().into_iter().filter(|e| inside(&e.path, "home/airing/scroll")).filter_map(|e| e.text).collect();
         for want in ["Ep 6", "Today 14:00", "Tomorrow 15:00", "Sun 13:00"] {
             assert!(texts.iter().any(|t| t == want), "{want} in {texts:?}");
         }
@@ -3185,7 +3191,7 @@ mod tests {
                     let scroll = format!("home/{shelf}/scroll");
                     let Some(area) = els.iter().find(|e| e.key.as_deref() == Some(scroll.as_str())) else { continue };
                     let bottom = area.rect[1] + area.rect[3];
-                    let inside: Vec<_> = els.iter().filter(|e| e.path.contains(&format!("{scroll}/")) && e.rect[3] > 0.0).collect();
+                    let inside: Vec<_> = els.iter().filter(|e| inside(&e.path, &scroll) && e.rect[3] > 0.0).collect();
                     assert!(inside.iter().any(|e| e.text.is_some()), "{scene} {shelf}: texts");
                     for e in inside {
                         let b = e.rect[1] + e.rect[3];

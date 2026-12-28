@@ -6,7 +6,7 @@ Kotora is free software under the GNU General Public License, version 3 or (at y
 version (`GPL-3.0-or-later`, see `LICENSE`). It is built from the projects below; each keeps its own
 licence. All of them are compatible with the GPL-3.0. The Rust crates are checked with
 `cargo deny check licenses` (see `deny.toml`); the list further down comes from `cargo metadata --locked`
-(2026-11-15) and covers every target, so it includes crates that only build on macOS or Windows.
+(2026-12-28) and covers every target, so it includes crates that only build on macOS or Windows.
 
 Kotora shares no code with Taiga (https://taiga.moe/, by erengy); it is a tribute to it.
 
@@ -336,44 +336,48 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 | Licence expression | Crates |
 |---|---|
-| MIT OR Apache-2.0 | 181 |
-| MIT | 99 |
-| Apache-2.0 OR MIT | 49 |
+| MIT OR Apache-2.0 | 199 |
+| MIT | 111 |
+| Apache-2.0 OR MIT | 48 |
 | Unicode-3.0 | 22 |
-| Zlib OR Apache-2.0 OR MIT | 14 |
-| MIT/Apache-2.0 | 13 |
+| MIT/Apache-2.0 | 15 |
+| Zlib OR Apache-2.0 OR MIT | 15 |
+| Apache-2.0 | 10 |
 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | 7 |
+| BSD-3-Clause | 6 |
+| MIT OR Apache-2.0 OR Zlib | 6 |
 | Unlicense OR MIT | 5 |
-| MIT OR Apache-2.0 OR Zlib | 5 |
-| Apache-2.0 | 4 |
+| Apache-2.0/MIT | 4 |
 | Zlib | 4 |
-| Apache-2.0/MIT | 3 |
 | ISC | 3 |
-| BSD-3-Clause | 3 |
-| BSL-1.0 | 2 |
-| MIT OR Zlib OR Apache-2.0 | 2 |
+| BSD-2-Clause OR Apache-2.0 OR MIT | 2 |
 | BSD-3-Clause OR Apache-2.0 | 2 |
 | BSD-3-Clause OR MIT OR Apache-2.0 | 2 |
+| BSL-1.0 | 2 |
 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | 2 |
+| MIT OR Zlib OR Apache-2.0 | 2 |
 | Unlicense/MIT | 2 |
-| BSD-2-Clause OR Apache-2.0 OR MIT | 2 |
+| (MIT OR Apache-2.0) AND Unicode-3.0 | 1 |
 | 0BSD OR MIT OR Apache-2.0 | 1 |
-| MPL-2.0 | 1 |
+| Apache-2.0 AND ISC | 1 |
+| Apache-2.0 AND MIT | 1 |
+| Apache-2.0 OR ISC OR MIT | 1 |
+| Apache-2.0 WITH LLVM-exception | 1 |
 | BSD-2-Clause | 1 |
 | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception | 1 |
 | CC0-1.0 OR MIT-0 OR Apache-2.0 | 1 |
-| Apache-2.0 AND MIT | 1 |
-| Apache-2.0 AND ISC | 1 |
-| Apache-2.0 OR ISC OR MIT | 1 |
-| (MIT OR Apache-2.0) AND Unicode-3.0 | 1 |
 | CDLA-Permissive-2.0 | 1 |
+| MPL-2.0 | 1 |
 
 Every crate below is under the terms shown (where a choice is offered, any one of them), and each
 crate's licence text and copyright notice are in its published package on https://crates.io.
 
 | Crate | Version | Licence |
 |---|---|---|
+| ab_glyph | 0.2.33 | Apache-2.0 |
+| ab_glyph_rasterizer | 0.1.10 | Apache-2.0 |
 | accesskit | 0.25.2 | MIT OR Apache-2.0 |
+| accesskit_android | 0.9.1 | MIT OR Apache-2.0 |
 | accesskit_atspi_common | 0.21.1 | MIT OR Apache-2.0 |
 | accesskit_consumer | 0.39.2 | MIT OR Apache-2.0 |
 | accesskit_macos | 0.27.2 | MIT OR Apache-2.0 |
@@ -387,9 +391,10 @@ crate's licence text and copyright notice are in its published package on https:
 | android-properties | 0.2.2 | MIT |
 | android_system_properties | 0.1.6 | MIT OR Apache-2.0 |
 | anitomy-ng | 1.0.10 | MPL-2.0 |
+| ar_archive_writer | 0.5.5 | Apache-2.0 WITH LLVM-exception |
 | arboard | 3.7.0 | MIT OR Apache-2.0 |
 | arrayref | 0.3.9 | BSD-2-Clause |
-| arrayvec | 0.7.8 | MIT OR Apache-2.0 |
+| arrayvec | 0.7.9 | MIT OR Apache-2.0 |
 | as-raw-xcb-connection | 1.0.1 | MIT OR Apache-2.0 |
 | ash | 0.38.0+1.3.281 | MIT OR Apache-2.0 |
 | async-broadcast | 0.7.2 | MIT OR Apache-2.0 |
@@ -407,7 +412,6 @@ crate's licence text and copyright notice are in its published package on https:
 | atspi-common | 0.13.0 | Apache-2.0 OR MIT |
 | atspi-proxies | 0.13.0 | Apache-2.0 OR MIT |
 | autocfg | 1.5.1 | Apache-2.0 OR MIT |
-| base64 | 0.22.1 | MIT OR Apache-2.0 |
 | base64 | 0.23.1 | MIT OR Apache-2.0 |
 | bit-set | 0.10.0 | Apache-2.0 OR MIT |
 | bit-vec | 0.9.1 | Apache-2.0 OR MIT |
@@ -425,10 +429,12 @@ crate's licence text and copyright notice are in its published package on https:
 | calloop | 0.13.0 | MIT |
 | calloop-wayland-source | 0.3.0 | MIT |
 | cc | 1.11.2 | MIT OR Apache-2.0 |
+| cesu8 | 1.1.0 | Apache-2.0/MIT |
 | cfg-if | 1.0.5 | MIT OR Apache-2.0 |
 | cfg_aliases | 0.2.2 | MIT |
 | clipboard-win | 5.4.3 | BSL-1.0 |
 | codespan-reporting | 0.13.1 | Apache-2.0 |
+| color_quant | 1.1.0 | MIT |
 | combine | 4.6.9 | MIT |
 | concurrent-queue | 2.5.0 | Apache-2.0 OR MIT |
 | console_error_panic_hook | 0.1.7 | Apache-2.0/MIT |
@@ -485,13 +491,17 @@ crate's licence text and copyright notice are in its published package on https:
 | getrandom | 0.2.17 | MIT OR Apache-2.0 |
 | getrandom | 0.3.4 | MIT OR Apache-2.0 |
 | getrandom | 0.4.3 | MIT OR Apache-2.0 |
+| gif | 0.14.2 | MIT OR Apache-2.0 |
+| gl_generator | 0.14.0 | Apache-2.0 |
+| glow | 0.17.0 | MIT OR Apache-2.0 OR Zlib |
+| glutin_wgl_sys | 0.6.1 | Apache-2.0 |
 | gpu-allocator | 0.28.0 | MIT OR Apache-2.0 |
 | half | 2.7.1 | MIT OR Apache-2.0 |
 | harfrust | 0.12.0 | MIT |
 | hashbrown | 0.15.5 | MIT OR Apache-2.0 |
 | hashbrown | 0.16.1 | MIT OR Apache-2.0 |
 | hashbrown | 0.17.1 | MIT OR Apache-2.0 |
-| hashlink | 0.10.0 | MIT OR Apache-2.0 |
+| hashlink | 0.12.2 | MIT OR Apache-2.0 |
 | hermit-abi | 0.5.3 | MIT OR Apache-2.0 |
 | hex | 0.4.3 | MIT OR Apache-2.0 |
 | http | 1.5.0 | MIT OR Apache-2.0 |
@@ -508,25 +518,30 @@ crate's licence text and copyright notice are in its published package on https:
 | icu_segmenter | 2.4.0 | Unicode-3.0 |
 | icu_segmenter_data | 2.4.0 | Unicode-3.0 |
 | image | 0.25.10 | MIT OR Apache-2.0 |
-| imagesize | 0.13.0 | MIT |
+| image-webp | 0.2.4 | MIT OR Apache-2.0 |
+| imagesize | 0.15.0 | MIT |
 | indexmap | 2.14.2 | Apache-2.0 OR MIT |
 | itoa | 1.0.19 | MIT OR Apache-2.0 |
+| jni | 0.21.1 | MIT/Apache-2.0 |
 | jni | 0.22.4 | MIT OR Apache-2.0 |
 | jni-macros | 0.22.4 | MIT OR Apache-2.0 |
 | jni-sys | 0.3.1 | MIT OR Apache-2.0 |
 | jni-sys | 0.4.1 | MIT OR Apache-2.0 |
 | jni-sys-macros | 0.4.1 | MIT OR Apache-2.0 |
 | jobserver | 0.1.35 | MIT OR Apache-2.0 |
+| jpeg-decoder | 0.3.2 | MIT OR Apache-2.0 |
 | js-sys | 0.3.107 | MIT OR Apache-2.0 |
-| kurbo | 0.11.3 | Apache-2.0 OR MIT |
+| khronos-egl | 6.0.0 | MIT/Apache-2.0 |
+| khronos_api | 3.1.0 | Apache-2.0 |
+| kurbo | 0.13.2 | Apache-2.0 OR MIT |
 | libc | 0.2.191 | MIT OR Apache-2.0 |
 | libloading | 0.8.9 | ISC |
 | libm | 0.2.16 | MIT |
 | libredox | 0.1.25 | MIT |
-| libsqlite3-sys | 0.35.0 | MIT |
+| libsqlite3-sys | 0.39.1 | MIT |
 | linebender_resource_handle | 0.1.1 | Apache-2.0 OR MIT |
-| linux-raw-sys | 0.4.15 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | linux-raw-sys | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
+| linux-raw-sys | 0.4.15 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | litemap | 0.8.3 | Unicode-3.0 |
 | litrs | 1.0.1 | MIT OR Apache-2.0 |
 | lock_api | 0.4.14 | MIT OR Apache-2.0 |
@@ -537,7 +552,7 @@ crate's licence text and copyright notice are in its published package on https:
 | miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 |
 | miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 |
 | moxcms | 0.8.1 | BSD-3-Clause OR Apache-2.0 |
-| naga | 30.0.2 | MIT OR Apache-2.0 |
+| naga | 30.0.1 | MIT OR Apache-2.0 |
 | naga-types | 30.0.2 | MIT OR Apache-2.0 |
 | ndk | 0.9.0 | MIT OR Apache-2.0 |
 | ndk-context | 0.1.1 | MIT OR Apache-2.0 |
@@ -562,6 +577,7 @@ crate's licence text and copyright notice are in its published package on https:
 | objc2-core-image | 0.2.2 | MIT |
 | objc2-core-location | 0.2.2 | MIT |
 | objc2-core-media | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
+| objc2-core-text | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
 | objc2-core-video | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
 | objc2-encode | 4.1.0 | MIT |
 | objc2-foundation | 0.2.2 | MIT |
@@ -576,11 +592,13 @@ crate's licence text and copyright notice are in its published package on https:
 | objc2-ui-kit | 0.2.2 | MIT |
 | objc2-uniform-type-identifiers | 0.2.2 | MIT |
 | objc2-user-notifications | 0.2.2 | MIT |
+| object | 0.39.1 | Apache-2.0 OR MIT |
 | once_cell | 1.21.4 | MIT OR Apache-2.0 |
 | orbclient | 0.3.55 | MIT |
 | ordered-float | 5.5.1 | MIT |
 | ordered-stream | 0.2.0 | MIT OR Apache-2.0 |
 | os_pipe | 1.2.3 | MIT |
+| owned_ttf_parser | 0.25.3 | Apache-2.0 |
 | parking | 2.2.1 | Apache-2.0 OR MIT |
 | parking_lot | 0.12.5 | MIT OR Apache-2.0 |
 | parking_lot_core | 0.9.12 | MIT OR Apache-2.0 |
@@ -602,10 +620,10 @@ crate's licence text and copyright notice are in its published package on https:
 | piper | 0.2.5 | MIT OR Apache-2.0 |
 | pkg-config | 0.3.34 | MIT OR Apache-2.0 |
 | plain | 0.2.3 | MIT/Apache-2.0 |
-| png | 0.17.16 | MIT OR Apache-2.0 |
 | png | 0.18.1 | MIT OR Apache-2.0 |
 | polling | 3.11.0 | Apache-2.0 OR MIT |
 | pollster | 1.0.1 | Apache-2.0/MIT |
+| polycool | 0.4.0 | MIT OR Apache-2.0 |
 | portable-atomic | 1.15.0 | Apache-2.0 OR MIT |
 | portable-atomic-util | 0.2.8 | Apache-2.0 OR MIT |
 | potential_utf | 0.1.6 | Unicode-3.0 |
@@ -613,6 +631,7 @@ crate's licence text and copyright notice are in its published package on https:
 | proc-macro-crate | 3.5.0 | MIT OR Apache-2.0 |
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 |
 | profiling | 1.0.18 | MIT OR Apache-2.0 |
+| psm | 0.1.32 | MIT OR Apache-2.0 |
 | pxfm | 0.1.30 | BSD-3-Clause OR Apache-2.0 |
 | quick-error | 2.0.1 | MIT/Apache-2.0 |
 | quick-xml | 0.41.0 | MIT |
@@ -630,15 +649,26 @@ crate's licence text and copyright notice are in its published package on https:
 | regex-automata | 0.4.18 | MIT OR Apache-2.0 |
 | regex-syntax | 0.8.11 | MIT OR Apache-2.0 |
 | renderdoc-sys | 1.1.0 | MIT OR Apache-2.0 |
-| resvg | 0.45.1 | Apache-2.0 OR MIT |
+| resvg | 0.50.0 | Apache-2.0 OR MIT |
 | rgb | 0.8.53 | MIT |
 | ring | 0.17.14 | Apache-2.0 AND ISC |
 | roxmltree | 0.20.0 | MIT OR Apache-2.0 |
+| roxmltree | 0.21.3 | MIT OR Apache-2.0 |
+| rsqlite-vfs | 0.2.0 | MIT |
 | rune | 0.0.1 | MIT |
+| rune-core | 0.0.1 | MIT |
+| rune-edit | 0.0.1 | MIT |
+| rune-gpu | 0.0.1 | MIT |
+| rune-image | 0.0.1 | MIT |
+| rune-justify | 0.1.0 | MIT |
+| rune-media | 0.0.1 | MIT |
 | rune-motion | 0.1.0 | MIT |
+| rune-spell | 0.0.1 | MIT |
 | rune-staging | 0.0.1 | MIT |
 | rune-taffy | 0.0.1 | MIT |
-| rusqlite | 0.37.0 | MIT |
+| rune-text | 0.0.1 | MIT |
+| rune-tiny-skia-path | 0.11.4 | BSD-3-Clause |
+| rusqlite | 0.41.1 | MIT |
 | rustc-demangle | 0.1.28 | MIT/Apache-2.0 |
 | rustc-hash | 1.1.0 | Apache-2.0/MIT |
 | rustc-hash | 2.1.3 | Apache-2.0 OR MIT |
@@ -670,16 +700,17 @@ crate's licence text and copyright notice are in its published package on https:
 | skrifa | 0.44.0 | MIT OR Apache-2.0 |
 | slab | 0.4.12 | MIT |
 | slotmap | 1.1.1 | Zlib |
-| smallvec | 1.16.5 | MIT OR Apache-2.0 |
+| smallvec | 1.16.7 | MIT OR Apache-2.0 |
 | smithay-client-toolkit | 0.19.2 | MIT |
 | smol_str | 0.2.2 | MIT OR Apache-2.0 |
 | spirv | 0.4.0+sdk-1.4.341.0 | Apache-2.0 |
+| sqlite-wasm-rs | 0.6.3 | MIT |
 | stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 |
+| stacker | 0.1.25 | MIT OR Apache-2.0 |
 | static_assertions | 1.1.0 | MIT OR Apache-2.0 |
 | strict-num | 0.1.1 | MIT |
 | subtle | 2.6.1 | BSD-3-Clause |
-| svgtypes | 0.15.3 | Apache-2.0 OR MIT |
-| swash | 0.2.10 | Apache-2.0 OR MIT |
+| svgtypes | 0.16.2 | Apache-2.0 OR MIT |
 | syn | 2.0.119 | MIT OR Apache-2.0 |
 | syn | 3.0.10 | MIT OR Apache-2.0 |
 | synstructure | 0.14.0 | MIT |
@@ -692,7 +723,9 @@ crate's licence text and copyright notice are in its published package on https:
 | thiserror-impl | 2.0.21 | MIT OR Apache-2.0 |
 | tiff | 0.11.3 | MIT |
 | tiny-skia | 0.11.4 | BSD-3-Clause |
+| tiny-skia | 0.12.0 | BSD-3-Clause |
 | tiny-skia-path | 0.11.4 | BSD-3-Clause |
+| tiny-skia-path | 0.12.0 | BSD-3-Clause |
 | tinystr | 0.8.5 | Unicode-3.0 |
 | tokio | 1.54.1 | MIT |
 | toml | 1.2.1+spec-1.1.0 | MIT OR Apache-2.0 |
@@ -704,6 +737,7 @@ crate's licence text and copyright notice are in its published package on https:
 | tracing-attributes | 0.1.31 | MIT |
 | tracing-core | 0.1.36 | MIT |
 | tree_magic_mini | 3.2.2 | MIT |
+| ttf-parser | 0.25.1 | MIT OR Apache-2.0 |
 | uds_windows | 1.2.1 | MIT |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 |
 | unicode-segmentation | 1.13.3 | MIT OR Apache-2.0 |
@@ -711,7 +745,7 @@ crate's licence text and copyright notice are in its published package on https:
 | untrusted | 0.9.0 | ISC |
 | ureq | 3.5.2 | MIT OR Apache-2.0 |
 | ureq-proto | 0.7.1 | MIT OR Apache-2.0 |
-| usvg | 0.45.1 | Apache-2.0 OR MIT |
+| usvg | 0.50.0 | Apache-2.0 OR MIT |
 | utf8-zero | 0.8.1 | MIT OR Apache-2.0 |
 | utf8_iter | 1.1.0 | Apache-2.0 OR MIT |
 | utf_types | 1.0.0 | Apache-2.0 OR MIT |
@@ -739,11 +773,12 @@ crate's licence text and copyright notice are in its published package on https:
 | web-time | 1.1.0 | MIT OR Apache-2.0 |
 | webpki-roots | 1.0.12 | CDLA-Permissive-2.0 |
 | weezl | 0.1.12 | MIT OR Apache-2.0 |
-| wgpu | 30.0.2 | MIT OR Apache-2.0 |
-| wgpu-core | 30.0.2 | MIT OR Apache-2.0 |
+| wgpu | 30.0.1 | MIT OR Apache-2.0 |
+| wgpu-core | 30.0.1 | MIT OR Apache-2.0 |
 | wgpu-core-deps-apple | 30.0.2 | MIT OR Apache-2.0 |
+| wgpu-core-deps-emscripten | 30.0.2 | MIT OR Apache-2.0 |
 | wgpu-core-deps-windows-linux-android | 30.0.2 | MIT OR Apache-2.0 |
-| wgpu-hal | 30.0.2 | MIT OR Apache-2.0 |
+| wgpu-hal | 30.0.1 | MIT OR Apache-2.0 |
 | wgpu-naga-bridge | 30.0.2 | MIT OR Apache-2.0 |
 | wgpu-types | 30.0.2 | MIT OR Apache-2.0 |
 | winapi-util | 0.1.11 | Unlicense OR MIT |
@@ -755,23 +790,34 @@ crate's licence text and copyright notice are in its published package on https:
 | windows-interface | 0.59.3 | MIT OR Apache-2.0 |
 | windows-link | 0.2.1 | MIT OR Apache-2.0 |
 | windows-numerics | 0.3.1 | MIT OR Apache-2.0 |
+| windows-registry | 0.6.1 | MIT OR Apache-2.0 |
 | windows-result | 0.4.1 | MIT OR Apache-2.0 |
 | windows-strings | 0.5.1 | MIT OR Apache-2.0 |
+| windows-sys | 0.45.0 | MIT OR Apache-2.0 |
 | windows-sys | 0.52.0 | MIT OR Apache-2.0 |
 | windows-sys | 0.59.0 | MIT OR Apache-2.0 |
 | windows-sys | 0.61.2 | MIT OR Apache-2.0 |
+| windows-targets | 0.42.2 | MIT OR Apache-2.0 |
 | windows-targets | 0.52.6 | MIT OR Apache-2.0 |
 | windows-threading | 0.2.1 | MIT OR Apache-2.0 |
+| windows_aarch64_gnullvm | 0.42.2 | MIT OR Apache-2.0 |
 | windows_aarch64_gnullvm | 0.52.6 | MIT OR Apache-2.0 |
+| windows_aarch64_msvc | 0.42.2 | MIT OR Apache-2.0 |
 | windows_aarch64_msvc | 0.52.6 | MIT OR Apache-2.0 |
+| windows_i686_gnu | 0.42.2 | MIT OR Apache-2.0 |
 | windows_i686_gnu | 0.52.6 | MIT OR Apache-2.0 |
 | windows_i686_gnullvm | 0.52.6 | MIT OR Apache-2.0 |
+| windows_i686_msvc | 0.42.2 | MIT OR Apache-2.0 |
 | windows_i686_msvc | 0.52.6 | MIT OR Apache-2.0 |
+| windows_x86_64_gnu | 0.42.2 | MIT OR Apache-2.0 |
 | windows_x86_64_gnu | 0.52.6 | MIT OR Apache-2.0 |
+| windows_x86_64_gnullvm | 0.42.2 | MIT OR Apache-2.0 |
 | windows_x86_64_gnullvm | 0.52.6 | MIT OR Apache-2.0 |
+| windows_x86_64_msvc | 0.42.2 | MIT OR Apache-2.0 |
 | windows_x86_64_msvc | 0.52.6 | MIT OR Apache-2.0 |
 | winit | 0.30.13 | Apache-2.0 |
 | winnow | 1.0.5 | MIT |
+| winresource | 0.1.34 | MIT |
 | wit-bindgen | 0.57.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | wl-clipboard-rs | 0.9.5 | MIT OR Apache-2.0 |
 | writeable | 0.6.4 | Unicode-3.0 |
@@ -779,11 +825,10 @@ crate's licence text and copyright notice are in its published package on https:
 | x11rb | 0.13.2 | MIT OR Apache-2.0 |
 | x11rb-protocol | 0.13.2 | MIT OR Apache-2.0 |
 | xcursor | 0.3.11 | MIT |
-| xkbcommon | 0.9.0 | MIT |
 | xkbcommon-dl | 0.4.2 | MIT |
 | xkeysym | 0.2.1 | MIT OR Apache-2.0 OR Zlib |
-| xmlwriter | 0.1.0 | MIT |
-| yazi | 0.2.2 | Apache-2.0 OR MIT |
+| xml-rs | 0.8.29 | MIT |
+| yeslogic-fontconfig-sys | 6.0.2 | MIT |
 | yoke | 0.8.4 | Unicode-3.0 |
 | yoke-derive | 0.8.4 | Unicode-3.0 |
 | zbus | 5.19.0 | MIT |
