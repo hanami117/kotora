@@ -1,6 +1,6 @@
 //! Kotora on the session bus (Linux), for desktop widgets: the KDE panel widget in
-//! `packaging/kde` is the first. A widget can't open the control socket (QML has no Unix
-//! sockets), but every desktop's widgets speak D-Bus.
+//! `packaging/kde` and the Noctalia one in `packaging/noctalia`. A widget can't open the control
+//! socket (QML has no Unix sockets), but every desktop's widgets speak D-Bus.
 //!
 //! No second protocol: `Request` takes the line `kot` writes on the socket (a
 //! [`kotora_ctl::Request`] as JSON) and returns the line it would read back. `Changed` says that

@@ -8,6 +8,8 @@ All notable changes to Kotora. Versions follow [semantic versioning](https://sem
 - **A KDE Plasma widget** (`packaging/kde`). In the panel: what plays and how far, else what airs next; once an
   episode counts as watched it turns green, and one click on the check mark records it. Its popup has the Watching
   list with Play and +1 (with Undo), and the next 7 days. It hides while Kotora is closed.
+- **The same widget for Noctalia** (`packaging/noctalia`), the shell many use with Niri: the line in the bar and its
+  popup, as a Noctalia plugin.
 - **Kotora on D-Bus** (Linux), for desktop widgets: `io.github.hanami117.kotora` takes the requests `kot` sends and
   signals each change. Nothing leaves your session.
 - **"Add it to your list?" for an anime that isn't on it.** Kotora recognised it, but had nothing to update and
