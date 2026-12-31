@@ -88,6 +88,9 @@ pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     let settings = crate::settings::poll(s, t, tx);
     // Discord Rich Presence: one atomic read while it is off.
     crate::discord::sync(s);
+    // Desktop widgets: the same until one asks.
+    #[cfg(target_os = "linux")]
+    crate::bus::sync(s);
     now || airing || toast || intro || settings
 }
 

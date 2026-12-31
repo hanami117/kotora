@@ -50,6 +50,12 @@ type Key = (u32, u32, u32, bool);
 pub const BLUR_W: u32 = 96;
 pub const BLUR_H: u32 = 48;
 
+/// The file of a cover that was downloaded already, for a widget to draw.
+pub fn cover_file(url: Option<&str>) -> Option<String> {
+    let path = covers::path_for(&covers::dir(), url?);
+    path.is_file().then(|| path.to_string_lossy().into_owned())
+}
+
 struct Job {
     key: Key,
     url: String,

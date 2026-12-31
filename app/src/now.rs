@@ -907,6 +907,7 @@ impl State {
             closed: n.gone,
             percent: n.fraction().map(|f| (f * 100.0).round() as u8),
             title,
+            cover: crate::art::cover_file(crate::ui::now_cover_url(self, n)),
             episode: n.episode(),
             overall: n.overall(),
             matched,
@@ -916,7 +917,7 @@ impl State {
             reached: n.reached,
             recorded: n.recorded.map(|r| r.episode),
             dismissed: n.dismissed,
-            position: n.position.map(|p| p.max(0.0) as u32),
+            position: n.position_now().map(|p| p.max(0.0) as u32),
             duration: n.duration.map(|d| d.max(0.0) as u32),
         })
     }
@@ -1807,6 +1808,11 @@ mod tests {
         s.now_seen(Some(seen("Lanterns of Kirigaoka - 06.mkv", Some(0), true, true)));
         let n = s.ctl_now().unwrap();
         assert_eq!((n.title.as_str(), n.episode, n.offer, n.reached, n.percent), ("Lanterns of Kirigaoka", Some(6), Some(6), true, Some(70)));
+        // The position moves with the clock, as the percent does, not only when the player reports.
+        s.now.as_mut().unwrap().at = Some(kotora_detect::clock() - 100.0);
+        let n = s.ctl_now().unwrap();
+        assert!(n.position.is_some_and(|p| (1099..=1101).contains(&p)), "{:?}", n.position);
+        assert_eq!(n.percent, Some(77));
         s.record(false).unwrap();
         let n = s.ctl_now().unwrap();
         assert_eq!((n.offer, n.recorded), (None, Some(6)));

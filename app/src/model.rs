@@ -1218,6 +1218,9 @@ impl State {
         // window that is hidden, behind the player or on another desktop gets none. A pause or a
         // resume must not wait for one (one atomic read while Discord is off).
         crate::discord::sync(self);
+        // Desktop widgets too, for the same reason.
+        #[cfg(target_os = "linux")]
+        crate::bus::sync(self);
         // Publishing's worker asks nothing while the app is offline.
         self.publishing.note_offline(self.publishing_offline());
         changed
@@ -1732,6 +1735,12 @@ fn find_in(entries: &[Entry], q: &str, want: Want, has_next: &dyn Fn(&Entry) -> 
     if q.is_empty() {
         return Err("Which anime? Give a part of its title.".into());
     }
+    // `#9001`: that id, from a caller that knows it. A bare number stays a title ("86").
+    if let Some(id) = q.strip_prefix('#').and_then(|n| n.parse::<u32>().ok())
+        && let Some(i) = entries.iter().position(|e| e.id == id)
+    {
+        return Ok(i);
+    }
     let mut part: Vec<usize> = (0..entries.len()).filter(|&i| entries[i].search.lines().any(|t| t == q)).collect();
     if part.is_empty() {
         part = (0..entries.len()).filter(|&i| entries[i].search.contains(&q)).collect();
@@ -2006,6 +2015,10 @@ mod tests {
         assert!(s.find("english").unwrap_err().starts_with("4 anime match"));
         assert!(s.find("zzz").unwrap_err().starts_with("No anime"));
         assert!(s.find(" ").is_err());
+        // By id, as a widget names it; an id that isn't on the list is looked for as a title.
+        let last = s.entries.last().unwrap();
+        assert_eq!(title(s.find(&format!("#{}", last.id))), Ok(last.title.clone()));
+        assert!(s.find("#999999").unwrap_err().starts_with("No anime"));
     }
 
     #[test]

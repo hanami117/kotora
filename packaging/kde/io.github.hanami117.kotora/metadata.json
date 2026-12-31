@@ -1,0 +1,14 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Category": "Multimedia",
+        "Description": "What you are watching and what airs next, from a running Kotora",
+        "Icon": "io.github.hanami117.kotora",
+        "Id": "io.github.hanami117.kotora",
+        "License": "GPL-3.0-or-later",
+        "Name": "Kotora",
+        "Version": "0.1",
+        "Website": "https://kotora.moe"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

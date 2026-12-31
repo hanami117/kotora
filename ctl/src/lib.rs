@@ -167,7 +167,8 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         status: Option<String>,
     },
-    /// One more episode of the entry whose title matches. Replies `Edited`; an episode that
+    /// One more episode of the entry whose title matches; `#` and an id names it by its id on the
+    /// service, here and in `Set` and `Next`. Replies `Edited`; an episode that
     /// hasn't aired yet (by the estimate) replies `Error` with `anyway` unless `anyway` is set.
     PlusOne {
         title: String,
@@ -369,7 +370,13 @@ pub struct Dashboard {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DashRow {
+    /// The service's id (0 from an older app); a request names the entry with `#` and this.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub id: u32,
     pub title: String,
+    /// The cover's file in Kotora's cache, once the window has shown it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cover: Option<String>,
     pub progress: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub episodes: Option<u32>,
@@ -412,6 +419,9 @@ pub struct PublishingItem {
 #[serde(default)]
 pub struct AiringItem {
     pub title: String,
+    /// As in [`DashRow`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cover: Option<String>,
     pub episode: u32,
     /// Unix seconds (estimated).
     pub at: i64,
@@ -448,6 +458,9 @@ pub struct NowInfo {
     pub percent: Option<u8>,
     /// The anime: the list entry's title, a search hit, or the parsed title.
     pub title: String,
+    /// As in [`DashRow`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cover: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub episode: Option<u32>,
     /// The file's own number when it counts across seasons and `episode` is the entry's
@@ -763,6 +776,18 @@ pub fn serve(path: &Path, handler: impl Fn(Request) -> Reply + Send + Sync + 'st
     Ok(Server { path: path.to_path_buf(), pipe })
 }
 
+/// One request as JSON in, its reply as JSON out: what a line on the socket gets, and what the
+/// app's D-Bus method takes and returns.
+pub fn answer_line(line: &str, handler: &(dyn Fn(Request) -> Reply + Send + Sync)) -> String {
+    let error = |message: String| Reply::Error { message, anyway: false };
+    let reply = match serde_json::from_str::<Request>(line) {
+        Ok(req) => handler(req),
+        Err(e) => error(format!("bad request: {e}")),
+    };
+    // The replies are plain data: writing one can't fail.
+    serde_json::to_string(&reply).unwrap_or_default()
+}
+
 fn connection(stream: Stream, handler: &(dyn Fn(Request) -> Reply + Send + Sync)) {
     let Ok(mut writer) = stream.try_clone() else { return };
     for line in BufReader::new(stream).lines() {
@@ -770,11 +795,7 @@ fn connection(stream: Stream, handler: &(dyn Fn(Request) -> Reply + Send + Sync)
         if line.trim().is_empty() {
             continue;
         }
-        let reply = match serde_json::from_str::<Request>(&line) {
-            Ok(req) => handler(req),
-            Err(e) => Reply::Error { message: format!("bad request: {e}"), anyway: false },
-        };
-        let Ok(mut out) = serde_json::to_string(&reply) else { return };
+        let mut out = answer_line(&line, handler);
         out.push('\n');
         if writer.write_all(out.as_bytes()).and_then(|_| writer.flush()).is_err() {
             return;

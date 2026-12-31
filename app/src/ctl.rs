@@ -42,7 +42,8 @@ pub fn other_copy_running(show: bool) -> bool {
     true
 }
 
-fn answer(handle: &Handle, req: Request) -> Reply {
+/// The reply to `req`, from the socket or from D-Bus (`bus.rs`). May block.
+pub fn answer(handle: &Handle, req: Request) -> Reply {
     let status = |r: Result<kotora_ctl::Status, String>| match r {
         Ok(st) => Reply::Status(st),
         Err(message) => Reply::Error { message, anyway: false },

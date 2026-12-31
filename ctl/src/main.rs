@@ -937,6 +937,7 @@ mod tests {
     #[test]
     fn airing_reads_plainly() {
         let it = |title: &str, episode, day: &str, time: &str, countdown: &str, behind| AiringItem {
+            cover: None,
             title: title.into(),
             episode,
             at: 0,
