@@ -2,6 +2,9 @@
 //! message goes to stderr, which nobody reads there. This keeps the usual message and also
 //! appends it to `<state>/kotora/crash.log` (`~/.local/state/kotora`, on macOS too). Windows
 //! has no need: its stderr is `kotora.log` already when there is no console (`win::attach_output`).
+//!
+//! A panic of the main thread ends Kotora without its quit, so the hook also takes the Discord
+//! status down: it could stay up with nothing playing (`discord::finish`).
 
 use std::io::Write;
 use std::path::Path;
@@ -11,16 +14,19 @@ const MAX: u64 = 256 * 1024;
 
 /// Installs the hook. Not for headless runs (snaps, tests): they have a terminal.
 pub fn install() {
-    if cfg!(windows) {
-        return;
-    }
-    let Some(dir) = kotora_core::paths::state_dir() else { return };
+    let dir = if cfg!(windows) { None } else { kotora_core::paths::state_dir() };
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         default(info);
         let thread = std::thread::current().name().unwrap_or("unnamed").to_string();
-        let text = format!("--- kotora {} · unix time {} · thread {thread}\n{info}\n", kotora_ctl::version_line(), kotora_core::time::now_unix());
-        let _ = append(&dir, &text);
+        if let Some(dir) = &dir {
+            let text = format!("--- kotora {} · unix time {} · thread {thread}\n{info}\n", kotora_ctl::version_line(), kotora_core::time::now_unix());
+            let _ = append(dir, &text);
+        }
+        // Another thread's panic ends that thread only.
+        if thread == "main" {
+            crate::discord::finish();
+        }
     }));
 }
 

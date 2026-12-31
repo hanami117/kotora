@@ -29,6 +29,8 @@ All notable changes to Kotora. Versions follow [semantic versioning](https://sem
   nothing.
 - An anime added from its details page while it played kept its "Not on your list" card, and one removed while it
   played was not looked up again.
+- **A Discord status that stayed after Kotora was gone** (GoofCord and other arRPC clients). Kotora quitting or
+  crashing in the seconds after an episode started left "Watching" up for hours. It now takes the status down first.
 - A notification asking about an anime goes when you pick another one in "Wrong anime…" or say "Not an anime".
 - `kot now` said "Paused" for a player that was closed.
 

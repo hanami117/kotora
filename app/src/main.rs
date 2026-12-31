@@ -274,8 +274,8 @@ fn main() {
     if hidden {
         handle.set_dock_icon(false);
     }
-    // `kot` talks to this socket; it goes away with `_ctl` when the app ends.
-    let _ctl = ctl::start(handle.clone());
+    // `kot` talks to this socket; it goes away with `ctl` when the app ends.
+    let ctl = ctl::start(handle.clone());
     #[cfg(target_os = "macos")]
     if login_check {
         let h = handle.clone();
@@ -331,4 +331,7 @@ fn main() {
         s
     });
     app.run();
+    // The socket first: Kotora can be opened again while the last Discord status goes down.
+    drop(ctl);
+    discord::finish();
 }
