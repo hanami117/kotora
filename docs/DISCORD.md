@@ -29,6 +29,9 @@ when it is off, Kotora starts nothing for it.
   (arRPC: GoofCord, Vesktop with it on) handle each update on its own, and a clear sent right after a status
   with a new cover could land before it: the status then stayed with nothing playing. The repeat fixes the
   order. Discord's own app shows no difference.
+- For the same reason Kotora keeps the connection when it quits or crashes within those five seconds: it clears
+  the status, waits for the rest of them and clears it again. Its window is closed by then. Only a process killed
+  from outside can still leave such a status up; reload the client (Ctrl+R) to remove it.
 - Options: show the cover; show a button ("View on AniList" or "View on MyAnimeList"; you don't see your own
   buttons, others do); hide while paused or idle; hide the title (shows "Watching anime", no cover, no button).
 - `config.toml`:

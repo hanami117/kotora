@@ -950,6 +950,7 @@ impl State {
                 };
                 out.push(kotora_ctl::AiringItem {
                     title: self.airing_title(i).to_string(),
+                    cover: crate::art::cover_file(e.cover_url.as_deref()),
                     episode,
                     at,
                     day,
@@ -976,7 +977,7 @@ impl State {
             .map(|e| {
                 let on_disk = crate::library::has_next_file(self, e);
                 let timetable = self.airing.shows.iter().find(|a| a.id == e.id).and_then(|a| show_timetable(a, &exact)).map(|t| t.with_progress(e.progress, now));
-                let mut row = kotora_ctl::DashRow { title: e.title.clone(), progress: e.progress, episodes: e.episodes, updated_at: e.updated_at, on_disk, ..Default::default() };
+                let mut row = kotora_ctl::DashRow { id: e.id, title: e.title.clone(), cover: crate::art::cover_file(e.cover_url.as_deref()), progress: e.progress, episodes: e.episodes, updated_at: e.updated_at, on_disk, ..Default::default() };
                 if let Some(t) = timetable {
                     if t.aired(now) > e.progress {
                         row.aired = true;

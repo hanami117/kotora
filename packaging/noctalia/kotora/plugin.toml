@@ -1,0 +1,31 @@
+# To install: copy this folder into a plugins folder of Noctalia's (~/.local/share/noctalia/plugins), run
+# `noctalia msg plugins enable hanami117/kotora`, and add a widget of type "hanami117/kotora:line" to the bar.
+id = "hanami117/kotora"
+name = "Kotora"
+version = "0.1.0"
+plugin_api = 60
+author = "hanami117"
+license = "GPL-3.0-or-later"
+icon = "device-tv"
+description = "What you are watching and what airs next, from a running Kotora"
+tags = [ "anime", "media" ]
+dependencies = [ "gdbus", "busctl" ]
+
+[[service]]
+id = "watch"
+entry = "watch.luau"
+
+[[widget]]
+id = "line"
+entry = "line.luau"
+
+    [widget.actions]
+    middle = "none"   # frees the button for onMiddleClick
+
+[[panel]]
+id = "details"
+entry = "details.luau"
+width = 468
+height = 577
+placement = "floating"
+open_near_click = true

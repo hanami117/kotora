@@ -5,14 +5,15 @@
 //! this computer; Kotora makes no connection of its own. [`sync`] runs at the end of every
 //! `poll` and of every worker message (`State::apply`: a window with no frames still follows the
 //! player), builds the wanted status from Now Playing ([`Input`] → [`activity`], both pure) and
-//! hands it to the worker only when it changed. Quitting clears it ([`shutdown`]).
+//! hands it to the worker only when it changed. Quitting clears it ([`shutdown`], then [`finish`]),
+//! and so does a panic that ends Kotora (`crashlog.rs`).
 //!
 //! The status: Watching for an episode ("Kagurabachi", "Episode 7 of 24", the player's start and end
 //! times while it plays), Playing for a chapter ("Blue Lock", "Chapter 362": Discord has no reading
 //! type). Large image: the cover (a plain https URL the service serves; Discord's servers fetch
 //! it), else Kotora's icon. One button to the entry on the user's service.
 
-use std::sync::Mutex;
+use std::sync::{Mutex, TryLockError};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -193,6 +194,8 @@ static ON: AtomicBool = AtomicBool::new(false);
 
 /// How long a quit waits for Discord to take the status down.
 const QUIT_WAIT: Duration = Duration::from_millis(400);
+/// How long the end of the process waits for it: a status sent just before has to settle first.
+const END_WAIT: Duration = dc::SETTLE.saturating_add(Duration::from_secs(1));
 
 /// Whether the Application ID in use is still the placeholder: nothing is started then.
 pub fn needs_client_id(o: &Opts) -> bool {
@@ -220,12 +223,30 @@ pub fn apply(o: &Opts) {
     ON.store(link.is_some(), Ordering::Relaxed);
 }
 
-/// Quit: clears the status (a short wait) and ends the worker.
+/// Quit, on the UI thread: clears the status (a short wait) and ends the worker. One that still
+/// lets a status settle is left for [`finish`].
 pub fn shutdown() {
     ON.store(false, Ordering::Relaxed);
-    let old = LINK.lock().unwrap_or_else(|e| e.into_inner()).take();
-    if let Some(l) = old {
-        l.worker.stop(QUIT_WAIT);
+    let mut link = LINK.lock().unwrap_or_else(|e| e.into_inner());
+    if link.as_ref().is_some_and(|l| l.worker.stop(QUIT_WAIT)) {
+        *link = None;
+    }
+}
+
+/// The process is about to end: after the event loop, with the window gone, or in a panic of the
+/// main thread. The connection ends with it, and GoofCord then leaves a status sent just before
+/// up for good (`dc::SETTLE`): wait until it is down. At once when nothing was shown in the last
+/// seconds.
+pub fn finish() {
+    ON.store(false, Ordering::Relaxed);
+    let mut link = match LINK.try_lock() {
+        Ok(l) => l,
+        Err(TryLockError::Poisoned(e)) => e.into_inner(),
+        // The panic was in here, with the lock held: waiting for it would hang.
+        Err(TryLockError::WouldBlock) => return,
+    };
+    if let Some(l) = link.take() {
+        l.worker.stop(END_WAIT);
     }
 }
 

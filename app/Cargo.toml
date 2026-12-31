@@ -33,6 +33,8 @@ image-webp = "0.2"
 # Rune's AT-SPI already build, same features. No new code.
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"] }
+# The D-Bus object's answers may wait (`bus.rs`): the thread pool zbus's `async-io` already builds.
+blocking = "1"
 
 # Windows glue: the same windows-sys and windows crates Rune already builds.
 # - `win.rs`: the console and log output, ShellExecute, the folder picker (COM), the screen's

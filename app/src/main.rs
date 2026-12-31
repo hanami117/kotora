@@ -18,6 +18,8 @@ mod art;
 mod chrome;
 mod clockfmt;
 mod autostart;
+#[cfg(target_os = "linux")]
+mod bus;
 mod clientid;
 mod crashlog;
 mod ctl;
@@ -274,8 +276,13 @@ fn main() {
     if hidden {
         handle.set_dock_icon(false);
     }
-    // `kot` talks to this socket; it goes away with `_ctl` when the app ends.
-    let _ctl = ctl::start(handle.clone());
+    // `kot` talks to this socket; it goes away with `ctl` when the app ends.
+    let ctl = ctl::start(handle.clone());
+    // Desktop widgets find it on D-Bus; a test copy leaves the name to the user's own.
+    #[cfg(target_os = "linux")]
+    if !test_instance {
+        bus::start(handle.clone());
+    }
     #[cfg(target_os = "macos")]
     if login_check {
         let h = handle.clone();
@@ -331,4 +338,7 @@ fn main() {
         s
     });
     app.run();
+    // The socket first: Kotora can be opened again while the last Discord status goes down.
+    drop(ctl);
+    discord::finish();
 }

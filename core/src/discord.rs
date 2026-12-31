@@ -18,7 +18,6 @@ use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -37,6 +36,8 @@ pub const BURST: usize = 3;
 /// its own: a status with a new cover waits for an image lookup, a clear doesn't. A clear sent
 /// right after a status (a short clip, closed at once) landed first, and the status stayed for
 /// hours with nothing playing. The repeat comes after the lookup, so the last word is the right one.
+/// These clients also clear the status by themselves when the connection closes, just as early: at
+/// its end the worker keeps the connection until the last status has settled ([`finish`]).
 pub const SETTLE: Duration = Duration::from_secs(5);
 
 /// The Discord Application ID built in (a placeholder). TODO(release): create the Application at
@@ -331,8 +332,8 @@ enum Cmd {
 /// The one thread. Dropping it without [`Worker::stop`] stops it too, without waiting.
 pub struct Worker {
     tx: Sender<Cmd>,
+    /// Gets a message, or loses its sender, when the thread ends.
     done: Receiver<()>,
-    thread: Option<JoinHandle<()>>,
 }
 
 /// How a worker is tuned (tests make it quick).
@@ -343,13 +344,14 @@ pub struct Timing {
     pub min_gap: Duration,
     /// ...and how many updates fit in it.
     pub burst: usize,
-    /// The last update is sent again this long after it, when nothing newer went out ([`SETTLE`]).
-    pub settle: Duration,
+    /// The last update is sent again this long after it, when nothing newer went out, and a stop
+    /// keeps the connection this long after the last status ([`SETTLE`]). `None`: neither.
+    pub settle: Option<Duration>,
 }
 
 impl Default for Timing {
     fn default() -> Self {
-        Timing { retry: RETRY, min_gap: MIN_GAP, burst: BURST, settle: SETTLE }
+        Timing { retry: RETRY, min_gap: MIN_GAP, burst: BURST, settle: Some(SETTLE) }
     }
 }
 
@@ -357,11 +359,11 @@ impl Worker {
     pub fn start(client_id: String, connect: Connector, timing: Timing) -> Worker {
         let (tx, rx) = mpsc::channel();
         let (dtx, done) = mpsc::channel();
-        let thread = std::thread::Builder::new().name("kotora-discord".into()).spawn(move || {
+        let _ = std::thread::Builder::new().name("kotora-discord".into()).spawn(move || {
             run(&client_id, connect, timing, &rx);
             let _ = dtx.send(());
         });
-        Worker { tx, done, thread: thread.ok() }
+        Worker { tx, done }
     }
 
     /// The status to show (`None`: nothing). Never blocks.
@@ -370,14 +372,11 @@ impl Worker {
     }
 
     /// Clears the status and says goodbye, waiting at most `wait` (Discord is a local socket;
-    /// a stuck one must not hold Kotora's quit).
-    pub fn stop(mut self, wait: Duration) {
+    /// a stuck one must not hold Kotora's quit). `false`: not done yet, because a status sent
+    /// just before still has to settle ([`SETTLE`]). The thread goes on; call it again to wait more.
+    pub fn stop(&self, wait: Duration) -> bool {
         let _ = self.tx.send(Cmd::Stop);
-        if self.done.recv_timeout(wait).is_ok()
-            && let Some(t) = self.thread.take()
-        {
-            let _ = t.join();
-        }
+        self.done.recv_timeout(wait) != Err(RecvTimeoutError::Timeout)
     }
 }
 
@@ -391,6 +390,8 @@ fn run(client_id: &str, mut connect: Connector, t: Timing, rx: &Receiver<Cmd>) {
     let mut next_try = Instant::now();
     // When the last update goes out once more (`Timing::settle`); `None`: done, or nothing sent.
     let mut again: Option<Instant> = None;
+    // When the last status (not a clear) sent on this connection has settled.
+    let mut settled: Option<Instant> = None;
     loop {
         // When there is something to do: connect, send the wanted status, or nothing.
         let dirty = !same(&shown, &want);
@@ -404,6 +405,7 @@ fn run(client_id: &str, mut connect: Connector, t: Timing, rx: &Receiver<Cmd>) {
                         // A new connection starts with no status.
                         shown = None;
                         again = None;
+                        settled = None;
                         continue;
                     }
                     // Quiet: Discord isn't running (or isn't ready); look again later.
@@ -425,7 +427,11 @@ fn run(client_id: &str, mut connect: Connector, t: Timing, rx: &Receiver<Cmd>) {
                     Ok(()) => {
                         shown = want.clone();
                         sent.push_back(Instant::now());
-                        again = (!repeat).then(|| Instant::now() + t.settle);
+                        let settles = t.settle.map(|d| Instant::now() + d);
+                        again = settles.filter(|_| !repeat);
+                        if shown.is_some() {
+                            settled = settles;
+                        }
                     }
                     Err(_) => {
                         conn = None;
@@ -448,24 +454,28 @@ fn run(client_id: &str, mut connect: Connector, t: Timing, rx: &Receiver<Cmd>) {
                 while let Ok(m) = rx.try_recv() {
                     match m {
                         Cmd::Set(a) => want = a.map(|a| *a),
-                        Cmd::Stop => return finish(conn, shown.is_some()),
+                        Cmd::Stop => return finish(conn, shown.is_some(), settled),
                     }
                 }
             }
-            Ok(Cmd::Stop) | Err(RecvTimeoutError::Disconnected) => return finish(conn, shown.is_some()),
+            Ok(Cmd::Stop) | Err(RecvTimeoutError::Disconnected) => return finish(conn, shown.is_some(), settled),
             Err(RecvTimeoutError::Timeout) => {}
         }
     }
 }
 
-/// Clear a status that is showing, then close.
-fn finish(conn: Option<Conn>, showing: bool) {
-    if let Some(mut c) = conn {
-        if showing {
-            let _ = c.set(None);
-        }
-        c.close();
+/// Clear a status that is showing, then close. When the last status hasn't `settled` yet, this
+/// clear and the client's own at the close could both land before it: wait, and clear once more.
+fn finish(conn: Option<Conn>, showing: bool, settled: Option<Instant>) {
+    let Some(mut c) = conn else { return };
+    if showing {
+        let _ = c.set(None);
     }
+    if let Some(left) = settled.and_then(|at| at.checked_duration_since(Instant::now())) {
+        std::thread::sleep(left);
+        let _ = c.set(None);
+    }
+    c.close();
 }
 
 fn same(a: &Option<Activity>, b: &Option<Activity>) -> bool {
@@ -648,8 +658,8 @@ mod tests {
         }
     }
 
-    /// No repeat while a test runs (the tests below count the updates sent).
-    const NEVER: Duration = Duration::from_secs(3600);
+    /// No repeat and no waiting at a stop (the tests below count the updates sent).
+    const NEVER: Option<Duration> = None;
 
     #[cfg(unix)]
     fn quick() -> Timing {
@@ -702,7 +712,7 @@ mod tests {
     #[test]
     fn the_last_update_is_sent_once_more_after_it_settles() {
         let s = fake::serve("settle");
-        let t = Timing { settle: Duration::from_millis(300), ..quick() };
+        let t = Timing { settle: Some(Duration::from_millis(300)), ..quick() };
         let w = Worker::start("1".into(), fake::connector(s.path.clone()), t);
         w.set(Some(act("Short Clip")));
         fake::wait_for("the status", || sets(&s).len() == 1);
@@ -726,6 +736,45 @@ mod tests {
         // Stop: the status that shows is cleared, as before.
         w.stop(Duration::from_secs(2));
         assert!(sets(&s).last().unwrap()["args"]["activity"].is_null());
+    }
+
+    /// The same clients also clear the status themselves when the connection closes, at once: a
+    /// Kotora that quit or crashed right after a status left it up for good. Stopping clears, stays
+    /// until the status has settled, and clears again before it closes.
+    #[cfg(unix)]
+    #[test]
+    fn a_stop_right_after_a_status_stays_until_it_settles() {
+        let s = fake::serve("linger");
+        let t = Timing { settle: Some(Duration::from_millis(400)), ..quick() };
+        let w = Worker::start("1".into(), fake::connector(s.path.clone()), t);
+        let closed = || s.got.lock().unwrap().iter().any(|(op, _)| *op == 2);
+        w.set(Some(act("Crash")));
+        fake::wait_for("the status", || sets(&s).len() == 1);
+        let t0 = Instant::now();
+        assert!(!w.stop(Duration::from_millis(100)), "a short wait gives up, the worker goes on");
+        assert_eq!(sets(&s).len(), 2, "cleared at once");
+        assert!(sets(&s)[1]["args"]["activity"].is_null() && !closed());
+        assert!(w.stop(Duration::from_secs(3)), "waiting again sees it end");
+        assert!(t0.elapsed() >= Duration::from_millis(300), "after the settle time");
+        assert_eq!(sets(&s).len(), 3);
+        assert!(sets(&s)[2]["args"]["activity"].is_null());
+        fake::wait_for("the close", closed);
+    }
+
+    /// Nothing left to settle: a stop ends at once.
+    #[cfg(unix)]
+    #[test]
+    fn a_stop_long_after_the_last_status_does_not_wait() {
+        let s = fake::serve("settled");
+        let t = Timing { settle: Some(Duration::from_millis(100)), ..quick() };
+        let w = Worker::start("1".into(), fake::connector(s.path.clone()), t);
+        w.set(Some(act("Long Episode")));
+        fake::wait_for("the status and its repeat", || sets(&s).len() == 2);
+        std::thread::sleep(Duration::from_millis(200));
+        let t0 = Instant::now();
+        assert!(w.stop(Duration::from_secs(3)));
+        assert!(t0.elapsed() < Duration::from_millis(90), "no settling: {:?}", t0.elapsed());
+        assert_eq!(sets(&s).len(), 3, "one clear");
     }
 
     #[cfg(unix)]

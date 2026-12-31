@@ -5,6 +5,13 @@ All notable changes to Kotora. Versions follow [semantic versioning](https://sem
 ## [Unreleased]
 
 ### Added
+- **A KDE Plasma widget** (`packaging/kde`). In the panel: what plays and how far, else what airs next; once an
+  episode counts as watched it turns green, and one click on the check mark records it. Its popup has the Watching
+  list with Play and +1 (with Undo), and the next 7 days. It hides while Kotora is closed.
+- **The same widget for Noctalia** (`packaging/noctalia`), the shell many use with Niri: the line in the bar and its
+  popup, as a Noctalia plugin.
+- **Kotora on D-Bus** (Linux), for desktop widgets: `io.github.hanami117.kotora` takes the requests `kot` sends and
+  signals each change. Nothing leaves your session.
 - **"Add it to your list?" for an anime that isn't on it.** Kotora recognised it, but had nothing to update and
   said nothing: only the Now Playing page showed a "Not on your list" card, gone once the player closed. Now the
   banner and a notification ask once it counts as watched: **Add as Completed** for a film or the last episode,
@@ -21,6 +28,7 @@ All notable changes to Kotora. Versions follow [semantic versioning](https://sem
 - Statistics count a film (or a last episode) added as Completed from Now Playing as watched that day.
 
 ### Fixed
+- `kot now` and the `kot` dashboard showed the position of the player's last report, not the current one.
 - **A season that has a name and no number was taken for another season.** A file like
   `Paper.Crane.Detective.S04E01.Noon.Bell.Road` came out as some other season: no title says "season 4", and the name
   after the episode number was ignored. Kotora now matches the series and that name together, on your list and in
@@ -29,6 +37,8 @@ All notable changes to Kotora. Versions follow [semantic versioning](https://sem
   nothing.
 - An anime added from its details page while it played kept its "Not on your list" card, and one removed while it
   played was not looked up again.
+- **A Discord status that stayed after Kotora was gone** (GoofCord and other arRPC clients). Kotora quitting or
+  crashing in the seconds after an episode started left "Watching" up for hours. It now takes the status down first.
 - A notification asking about an anime goes when you pick another one in "Wrong anime…" or say "Not an anime".
 - `kot now` said "Paused" for a player that was closed.
 
